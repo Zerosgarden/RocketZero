@@ -271,8 +271,8 @@ export class Vehicle {
       const pen = env.surface(pos[0], pos[2]) - pos[1];
       const gap = pen - leg.crush; // above zero: the leg is being pressed; a crushed leg is shorter
 
-      // After the first contact every foot near the ground shoots its anchor, once.
-      if (armed && this.firstContact && !leg.spent && -gap < p.anchorReach) {
+      // Once the engines are off, every foot that comes within reach of the ground shoots its anchor, once.
+      if (armed && !leg.spent && -gap < p.anchorReach) {
         leg.firm += dt;
         if (leg.firm > p.anchorDelay) {
           leg.spent = true;

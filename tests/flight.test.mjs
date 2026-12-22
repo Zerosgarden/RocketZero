@@ -13,7 +13,7 @@ const fly = (o, faults = []) => {
 
 test('the flight software cannot look at the real world', () => {
   const dir = new URL('../src/flight/', import.meta.url);
-  const allowed = new Set(['../core/math.js', '../core/params.js', './navigator.js', './autopilot.js']);
+  const allowed = new Set(['../core/math.js', '../core/params.js', './navigator.js', './planner.js', './autopilot.js']);
   for (const f of readdirSync(dir)) {
     const code = readFileSync(new URL(f, dir), 'utf8');
     const found = [...code.matchAll(/\b(?:from|import)\s*\(?\s*(['"`])([^'"`]+)\1/g)].map((m) => m[2]);
@@ -68,8 +68,37 @@ test('lights the other two engines when the first one dies', () => {
   assert.ok(ok >= 8, `${ok}/10`);
 });
 
-test('a hurricane still wins', () => {
-  for (let i = 0; i < 5; i++) assert.ok(!fly({ seed: 9200 + i, wind: 40 }).outcome.landed);
+test('lands in 40 m/s of wind, on the ship and on land', () => {
+  for (const site of ['ship', 'desert']) {
+    let ok = 0;
+    for (let i = 0; i < 12; i++) {
+      const o = fly({ seed: 9300 + i, wind: 40, site }).outcome;
+      if (!o.landed) continue;
+      ok += 1;
+      assert.ok(o.contact.vertical < 8, `hard landing: ${o.contact.vertical}`);
+    }
+    assert.ok(ok >= 9, `${site}: ${ok}/12`);
+  }
+});
+
+test('without ground anchors the same wind blows it over', () => {
+  let stood = 0;
+  for (let i = 0; i < 6; i++) {
+    const sim = new Simulation({ seed: 9300 + i, wind: 40, site: 'desert' });
+    sim.vehicle.legs.forEach((l) => { l.spent = true; }); // anchors already used up
+    if (sim.run(60).landed) stood += 1;
+  }
+  assert.ok(stood <= 2, `${stood}/6 still standing`);
+});
+
+test('an even stronger hurricane still wins', () => {
+  for (let i = 0; i < 5; i++) assert.ok(!fly({ seed: 9200 + i, wind: 65 }).outcome.landed);
+});
+
+test('lands on every site', () => {
+  for (const site of ['ship', 'coast', 'desert']) {
+    for (let i = 0; i < 4; i++) assert.ok(fly({ seed: 9400 + i, wind: 8, site }).outcome.landed, `${site} ${i}`);
+  }
 });
 
 test('losing the engine: saved at 150 m above the deck, lost at 30 m', () => {
