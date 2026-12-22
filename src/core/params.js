@@ -29,7 +29,8 @@ export const SOURCES = {
   dryMass: published(22200, 'kg', WIKI_FT, 'Empty mass of the first stage'),
   length: published(42.6, 'm', WIKI_FT, 'Height of the first stage'),
   diameter: published(3.7, 'm', WIKI_FT, 'Diameter'),
-  propellant: estimate(5000, 'kg', 'Fuel left when our flight begins'),
+  propellant: estimate(4300, 'kg', 'Fuel left when our flight begins'),
+  residual: estimate(120, 'kg', 'Fuel that never reaches the engines (sloshing, pipes)'),
   dryCg: estimate(15.7, 'm', 'Empty centre of gravity above the engine end (engines are heavy)'),
   dryInertia: estimate(4.6e6, 'kg m²', 'Resistance to tipping, from a simple three-part mass model'),
   rollInertia: estimate(9.0e4, 'kg m²', 'Resistance to rolling (thin shell)'),
@@ -51,7 +52,8 @@ export const SOURCES = {
   finHeight: estimate(39.5, 'm', 'Height of the fins above the engine end'),
 
   // Cold-gas thrusters
-  rcsForce: estimate(1500, 'N', 'One nitrogen thruster'),
+  rcsForce: estimate(1500, 'N', 'One nitrogen thruster, either on or off'),
+  rcsGas: estimate(100, 'kg', 'Nitrogen on board. When it is gone, it is gone'),
   rcsHeight: estimate(40.5, 'm', 'Height of the thrusters above the engine end'),
 
   // Legs
@@ -115,7 +117,10 @@ export const NOMINAL = Object.freeze({
   finHeight: v('finHeight'),
   finRadius: v('diameter') / 2 + 0.8,
 
+  residual: v('residual'),
   rcsForce: v('rcsForce'),
+  rcsGas: v('rcsGas'),
+  rcsFlow: v('rcsForce') / (70 * G0), // kg/s per thruster, cold nitrogen
   rcsHeight: v('rcsHeight'),
 
   footRadius: v('legSpan') / 2,

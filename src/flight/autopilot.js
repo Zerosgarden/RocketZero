@@ -32,7 +32,20 @@ export const TUNE = {
   useOf: 0.715, // share of the available side force to plan with
 };
 
-const FAULT_AFTER = 0.2; // s without any movement although told to move
+// An actuator is written off if its (noisy) position hardly changes for 0.3 s although it was
+// told to be somewhere else the whole time.
+class JamDetector {
+  constructor() { this.log = []; }
+
+  jammed(want, is, error, wobble) {
+    this.log.push([want - is, is]);
+    if (this.log.length > 15) this.log.shift();
+    if (this.log.length < 15) return false;
+    const pos = this.log.map((x) => x[1]);
+    const off = this.log.map((x) => x[0]);
+    return Math.max(...pos) - Math.min(...pos) < wobble && (Math.min(...off) > error || Math.max(...off) < -error);
+  }
+}
 
 const lag = (dt, tau) => 1 - Math.exp(-dt / tau);
 
@@ -57,9 +70,11 @@ export class Autopilot {
     this.expected = [0, 0, 0];
     this.dead = [false, false, false];
     this.startedAt = [-1, -1, -1];
-    this.stuck = { fins: [0, 0, 0, 0], gimbal: [0, 0, 0] };
-    this.lastFins = [0, 0, 0, 0];
-    this.lastGimbal = [[0, 0], [0, 0], [0, 0]];
+    this.stuck = { fins: [false, false, false, false], gimbal: [false, false, false] };
+    this.watch = {
+      fins: [0, 1, 2, 3].map(() => new JamDetector()),
+      gimbal: [0, 1, 2].map(() => [new JamDetector(), new JamDetector()]),
+    };
     this.weakFor = 0;
     this.rescue = false;
     this.tgo = 30;
@@ -185,7 +200,7 @@ export class Autopilot {
     const list = [];
     const k = a.q * c.finArea * c.finLiftSlope;
     FIN_AZIMUTH.forEach((az, i) => {
-      if (this.stuck.fins[i] > FAULT_AFTER) return;
+      if (this.stuck.fins[i]) return;
       const ry = c.finHeight - this.mp.cg;
       const ex = Math.cos(az);
       const ez = Math.sin(az);
@@ -195,7 +210,7 @@ export class Autopilot {
       });
     });
     c.engineX.forEach((x, i) => {
-      if (this.stuck.gimbal[i] > FAULT_AFTER || this.thrust[i] < 1e4) return;
+      if (this.stuck.gimbal[i] || this.thrust[i] < 1e4) return;
       const arm = [x, c.gimbalPivot - this.mp.cg, 0];
       list.push({ kind: 'gx', i, now: s.gimbal[i][0], max: c.gimbalMax, m: cross(arm, [this.thrust[i], 0, 0]) });
       list.push({ kind: 'gz', i, now: s.gimbal[i][1], max: c.gimbalMax, m: cross(arm, [0, 0, this.thrust[i]]) });
@@ -274,22 +289,15 @@ export class Autopilot {
         }
       }
       // An actuator that does not go where it is told is written off.
-      const g0 = this.lastGimbal[i];
-      const g1 = s.gimbal[i];
-      const idle = [e.gx, e.gz].some((want, k) => Math.abs(want - g1[k]) > 1.2 * DEG && Math.abs(g1[k] - g0[k]) < 0.01 * DEG);
-      this.lastGimbal[i] = [...g1];
-      this.stuck.gimbal[i] = idle && e.on ? this.stuck.gimbal[i] + dt : this.stuck.gimbal[i] > 1 ? 9 : 0;
-      if (this.stuck.gimbal[i] > FAULT_AFTER) {
-        this.stuck.gimbal[i] = 9;
+      const jammed = e.on && [e.gx, e.gz].some((want, k) => this.watch.gimbal[i][k].jammed(want, s.gimbal[i][k], 1.2 * DEG, 0.45 * DEG));
+      if (jammed || this.stuck.gimbal[i]) {
+        this.stuck.gimbal[i] = true;
         this.say(t, `gimbal${i}`, 'Engine will not swivel any more.');
       }
     }
     for (let i = 0; i < 4; i++) {
-      const idle = Math.abs(this.cmd.fins[i] - s.fins[i]) > 1.5 * DEG && Math.abs(s.fins[i] - this.lastFins[i]) < 0.02 * DEG;
-      this.lastFins[i] = s.fins[i];
-      this.stuck.fins[i] = idle ? this.stuck.fins[i] + dt : this.stuck.fins[i] > 1 ? 9 : 0;
-      if (this.stuck.fins[i] > FAULT_AFTER) {
-        this.stuck.fins[i] = 9;
+      if (this.watch.fins[i].jammed(this.cmd.fins[i], s.fins[i], 1.8 * DEG, 0.9 * DEG)) this.stuck.fins[i] = true;
+      if (this.stuck.fins[i]) {
         this.say(t, `fin${i}`, 'A grid fin is jammed. Steering with the rest.');
       }
     }
@@ -523,16 +531,16 @@ export class Autopilot {
       else gimbal[e.i][e.kind === 'gx' ? 0 : 1] = u[i];
     });
     // A failed actuator keeps its last command; the others work around it.
-    for (let i = 0; i < 4; i++) if (this.stuck.fins[i] > FAULT_AFTER) fins[i] = s.fins[i];
+    for (let i = 0; i < 4; i++) if (this.stuck.fins[i]) fins[i] = s.fins[i];
     this.cmd.fins = fins;
     this.cmd.engines.forEach((e, i) => {
-      e.gx = this.stuck.gimbal[i] > FAULT_AFTER ? s.gimbal[i][0] : gimbal[i][0];
-      e.gz = this.stuck.gimbal[i] > FAULT_AFTER ? s.gimbal[i][1] : gimbal[i][1];
+      e.gx = this.stuck.gimbal[i] ? s.gimbal[i][0] : gimbal[i][0];
+      e.gz = this.stuck.gimbal[i] ? s.gimbal[i][1] : gimbal[i][1];
     });
 
     // Cold gas fills in what is left over.
     const cap = [c.rcsForce * (c.rcsHeight - mp.cg), c.rcsForce * c.diameter, c.rcsForce * (c.rcsHeight - mp.cg)];
-    this.cmd.rcs = rest.map((r, i) => (Math.abs(r) > 0.4 * cap[i] ? clamp(r / cap[i], -1, 1) : 0));
+    this.cmd.rcs = rest.map((r, i) => (Math.abs(r) > 0.6 * cap[i] ? Math.sign(r) : 0));
   }
 
   publish(s, h, vUp, load, dir) {

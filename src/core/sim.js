@@ -98,12 +98,13 @@ export class Simulation {
     }
     const feet = v.legs.filter((l) => l.contact).length;
     const quiet =
-      feet >= 3 &&
-      norm(sub(v.pointVelocity([0, 0, 0]), [env.ship.vx, env.deck.vy, env.ship.vz])) < 0.6 &&
-      norm(v.w) < 0.1 &&
+      feet >= 2 &&
+      norm(sub(v.pointVelocity([0, 0, 0]), [env.ship.vx, env.deck.vy, env.ship.vz])) < 0.8 &&
+      norm(v.w) < 0.12 &&
+      v.tilt() < 0.25 &&
       v.engines.every((e) => e.thrust === 0);
     this.still = quiet ? this.still + this.dt : 0;
-    if (this.still > 1.5 && !this.outcome) {
+    if (this.still > 2 && !this.outcome) {
       this.outcome = { landed: true, ...v.snapshot(env), contact: v.firstContact };
     }
   }

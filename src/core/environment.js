@@ -12,13 +12,14 @@ export class Environment {
     this.wind10 = wind; // mean wind speed 10 m above the sea, m/s
     this.windDir = windDir; // direction the wind blows towards, rad
     this.sea = sea; // sea state, 0 calm .. 1 rough
+    this.seaGoal = sea; // swell builds up slowly
     this.turb = [0, 0, 0];
     this.gusts = []; // { t0, duration, speed, dir }
     this.gustNow = 0;
     this.phase = [rng.range(0, TAU), rng.range(0, TAU), rng.range(0, TAU), rng.range(0, TAU)];
 
     this.ship = { x: 0, z: 0, vx: 0, vz: 0, adrift: false, driftDir: rng.range(0, TAU) };
-    this.deck = { y: p.deckHeight, vy: 0, sx: 0, sz: 0 };
+    this.deck = { y: p.deckHeight, vy: 0, sx: 0, sz: 0, wx: 0, wz: 0 };
     this.updateDeck();
   }
 
@@ -30,6 +31,8 @@ export class Environment {
   step(dt) {
     this.t += dt;
     this.gusts = this.gusts.filter((g) => this.t < g.t0 + g.duration);
+
+    this.sea += clamp(this.seaGoal - this.sea, -0.05 * dt, 0.05 * dt);
 
     // Ship: normally holds its GPS position. Adrift, it goes with wind and current.
     const s = this.ship;
@@ -58,6 +61,8 @@ export class Environment {
     this.deck.vy = heave * (0.7 * w1 * Math.cos(w1 * t + phase[0]) + 0.3 * w2 * Math.cos(w2 * t + phase[1]));
     this.deck.sx = 0.035 * sea * Math.sin((TAU / 11) * t + phase[2]);
     this.deck.sz = 0.055 * sea * Math.sin((TAU / 8.3) * t + phase[3]);
+    this.deck.wx = 0.035 * sea * (TAU / 11) * Math.cos((TAU / 11) * t + phase[2]);
+    this.deck.wz = 0.055 * sea * (TAU / 8.3) * Math.cos((TAU / 8.3) * t + phase[3]);
   }
 
   onDeck(x, z, margin = 0) {
@@ -71,6 +76,12 @@ export class Environment {
   surface(x, z) {
     if (!this.onDeck(x, z)) return 0;
     return this.deck.y + this.deck.sx * (x - this.ship.x) + this.deck.sz * (z - this.ship.z);
+  }
+
+  // How fast the deck is rising at this point: heave plus roll and pitch.
+  surfaceVelocity(x, z) {
+    if (!this.onDeck(x, z)) return 0;
+    return this.deck.vy + this.deck.wx * (x - this.ship.x) + this.deck.wz * (z - this.ship.z);
   }
 
   updateTurbulence(h, speed, dt) {

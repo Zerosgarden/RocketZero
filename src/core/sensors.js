@@ -18,6 +18,12 @@ export const SENSOR_SPEC = {
   radarNoise: 0.12, // m
   radarScale: 0.002,
   radarMax: 2500, // m
+  gimbalNoise: 0.0009, // rad (0.05 deg)
+  finNoise: 0.0017, // rad (0.1 deg)
+  gaugeBias: 0.015, // share of the tank reading
+  gaugeNoise: 0.004,
+  switchDelay: 0.03, // s until a foot switch reports contact
+  switchDead: 0.03, // chance that a foot switch does not work at all
 };
 
 export class Sensors {
@@ -37,6 +43,8 @@ export class Sensors {
     this.lastQ = [...vehicle.q];
     this.queue = [];
     this.tick = 0;
+    this.gauge = 1 + s.gaugeBias * rng.gauss();
+    this.switches = [0, 1, 2, 3].map(() => ({ ok: rng.uniform() > s.switchDead, time: 0 }));
   }
 
   // First estimate, handed over from the earlier part of the flight.
@@ -122,11 +130,15 @@ export class Sensors {
       gps,
       radar,
       chamber: vehicle.engines.map((e) => clamp(e.c * e.health + 0.004 * rng.gauss(), 0, 1.2)),
-      gimbal: vehicle.engines.map((e) => [e.gx, e.gz]),
-      fins: vehicle.fins.map((f) => f.d),
-      propellant: vehicle.prop * (1 + 0.01 * Math.sin(this.tick * 0.001 + 1)),
+      gimbal: vehicle.engines.map((e) => [e.gx + s.gimbalNoise * rng.gauss(), e.gz + s.gimbalNoise * rng.gauss()]),
+      fins: vehicle.fins.map((f) => f.d + s.finNoise * rng.gauss()),
+      propellant: Math.max(0, vehicle.prop * (this.gauge + s.gaugeNoise * rng.gauss())),
       legsLocked: vehicle.legDeploy >= 1,
-      feet: vehicle.legs.map((l) => l.contact),
+      feet: vehicle.legs.map((l, i) => {
+        const w = this.switches[i];
+        w.time = l.contact ? w.time + dt : 0;
+        return w.ok && w.time > s.switchDelay;
+      }),
     };
   }
 }

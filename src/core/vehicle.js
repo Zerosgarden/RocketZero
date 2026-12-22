@@ -32,7 +32,7 @@ export class Vehicle {
     }));
     this.fins = [0, 1, 2, 3].map(() => ({ d: 0, stuck: false }));
     this.rcs = [0, 0, 0];
-    this.rcsOk = true;
+    this.gas = p.rcsGas;
     this.legs = LEG_AZIMUTH.map(() => ({ crush: 0, broken: false, contact: false, load: 0, anchor: null }));
     this.legDeploy = 0; // 0 folded .. 1 locked
     this.leak = 0; // kg/s, sabotage
@@ -64,8 +64,14 @@ export class Vehicle {
     const p = this.p;
     this.t += dt;
     this.stepActuators(dt, cmd, env);
+    // Burning fuel moves the centre of gravity inside the tube. The tube itself stays where it is.
+    const before = this.mp.cg;
     this.mp = massProperties(p, this.prop);
     const { m, cg, it, ir } = this.mp;
+    const shift = qRotate(this.q, [0, cg - before, 0]);
+    this.r[0] += shift[0];
+    this.r[1] += shift[1];
+    this.r[2] += shift[2];
 
     const F = [0, 0, 0]; // body frame
     const M = [0, 0, 0]; // body frame, about the centre of gravity
@@ -80,7 +86,7 @@ export class Vehicle {
     this.engineForces(push);
     this.aeroForces(push, env);
 
-    if (this.rcsOk) {
+    if (this.gas > 0) {
       const arm = p.rcsHeight - cg;
       M[0] += this.rcs[0] * p.rcsForce * arm;
       M[2] += this.rcs[2] * p.rcsForce * arm;
@@ -129,7 +135,7 @@ export class Vehicle {
 
     this.engines.forEach((e, i) => {
       const c = cmd.engines[i];
-      if (e.state === 'off' && c.on && e.starts > 0 && this.prop > 0) {
+      if (e.state === 'off' && c.on && e.starts > 0 && this.prop > p.residual) {
         e.state = 'starting';
         e.timer = p.ignitionDelay;
         e.starts -= 1;
@@ -139,10 +145,11 @@ export class Vehicle {
         if (e.timer <= 0) e.state = 'running';
       }
       if (!c.on && (e.state === 'running' || e.state === 'starting')) e.state = 'off';
-      if (this.prop <= 0 && e.state === 'running') e.state = 'dead';
+      const dry = this.prop <= p.residual;
+      if (dry && e.state === 'running') e.state = 'dead';
 
       const target = e.state === 'running' ? clamp(c.throttle, p.chamberMin, 1) : 0;
-      const tau = e.state === 'running' ? p.thrustLag : 0.12;
+      const tau = e.state === 'running' ? p.thrustLag : dry ? 0.02 : 0.12;
       e.c += (target - e.c) * (1 - Math.exp(-dt / tau));
       if (e.c < 1e-3 && target === 0) e.c = 0;
       this.prop = Math.max(0, this.prop - p.mdotMax * e.c * dt);
@@ -166,7 +173,11 @@ export class Vehicle {
       f.d += clamp((want - f.d) * 18, -p.finRate, p.finRate) * dt;
     });
 
-    for (let k = 0; k < 3; k++) this.rcs[k] = this.rcsOk ? clamp(cmd.rcs[k], -1, 1) : 0;
+    // Cold gas valves are either open or shut, and every puff empties the bottle.
+    for (let k = 0; k < 3; k++) {
+      this.rcs[k] = this.gas > 0 && Math.abs(cmd.rcs[k]) > 0.5 ? Math.sign(cmd.rcs[k]) : 0;
+      this.gas = Math.max(0, this.gas - Math.abs(this.rcs[k]) * (k === 1 ? 2 : 1) * p.rcsFlow * dt);
+    }
     if (cmd.legs && this.legDeploy < 1) this.legDeploy = Math.min(1, this.legDeploy + dt / p.legDeployTime);
   }
 
@@ -261,7 +272,7 @@ export class Vehicle {
       if (pen <= 0) { leg.anchor = null; continue; }
 
       const vel = this.pointVelocity(fb);
-      const vn = vel[1] - env.deck.vy;
+      const vn = vel[1] - env.surfaceVelocity(pos[0], pos[2]);
       if (!this.firstContact) this.recordContact(env);
       let spring = p.legStiffness * (pen - leg.crush);
       if (spring > p.legCrushForce) {
@@ -307,7 +318,7 @@ export class Vehicle {
     const dz = v[2] - env.ship.vz;
     return {
       t: this.t,
-      vertical: env.deck.vy - v[1],
+      vertical: env.surfaceVelocity(base[0], base[2]) - v[1],
       sideways: Math.sqrt(dx * dx + dz * dz),
       tilt: this.tilt(),
       miss: Math.sqrt((base[0] - env.ship.x) ** 2 + (base[2] - env.ship.z) ** 2),

@@ -16,8 +16,10 @@ test('the flight software cannot look at the real world', () => {
   const allowed = new Set(['../core/math.js', '../core/params.js', './navigator.js', './autopilot.js']);
   for (const f of readdirSync(dir)) {
     const code = readFileSync(new URL(f, dir), 'utf8');
-    for (const [, from] of code.matchAll(/from\s+'([^']+)'/g)) assert.ok(allowed.has(from), `${f} imports ${from}`);
-    assert.ok(!/\bimport\s*\(|globalThis|window\b/.test(code), f);
+    const found = [...code.matchAll(/\b(?:from|import)\s*\(?\s*(['"`])([^'"`]+)\1/g)].map((m) => m[2]);
+    assert.ok(found.length > 0);
+    for (const from of found) assert.ok(allowed.has(from), `${f} imports ${from}`);
+    assert.ok(!/\bimport\s*\(|\brequire\b|globalThis|\bwindow\b|\bprocess\b/.test(code), f);
   }
 });
 
@@ -25,7 +27,19 @@ test('sensor packets hold plain measurements only', () => {
   const sim = new Simulation({ seed: 3 });
   const seen = new Set();
   const step = sim.autopilot.step.bind(sim.autopilot);
-  sim.autopilot.step = (p) => { Object.keys(p).forEach((k) => seen.add(k)); JSON.stringify(p); return step(p); };
+  // Freezing every packet and looking for shared objects: the software gets copies, never the real thing.
+  const inside = new Set();
+  const collect = (o, set) => { if (o && typeof o === 'object' && !set.has(o)) { set.add(o); Object.values(o).forEach((x) => collect(x, set)); } };
+  sim.autopilot.step = (p) => {
+    Object.keys(p).forEach((k) => seen.add(k));
+    const mine = new Set();
+    collect(p, mine);
+    inside.clear();
+    collect(sim.vehicle, inside);
+    collect(sim.env, inside);
+    for (const o of mine) assert.ok(!inside.has(o), 'packet shares an object with the real rocket');
+    return step(p);
+  };
   sim.advance(2);
   assert.deepEqual([...seen].sort(), ['accel', 'chamber', 'dt', 'dth', 'dv', 'feet', 'fins', 'gimbal', 'gps', 'legsLocked', 'propellant', 'radar', 't'].filter((k) => k !== 'accel').sort());
 });

@@ -17,7 +17,7 @@ export const FAULTS = {
   leak: (sim, { rate = 90 } = {}) => { sim.vehicle.leak = rate; },
   shipAdrift: (sim, { on = true } = {}) => { sim.env.ship.adrift = on; },
   wind: (sim, { speed }) => { sim.env.wind10 = clamp(speed, 0, 45); },
-  sea: (sim, { state }) => { sim.env.sea = clamp(state, 0, 1); },
+  sea: (sim, { state }) => { sim.env.seaGoal = clamp(state, 0, 1); },
 };
 
 export function sabotage(sim, name, options) {
