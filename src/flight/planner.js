@@ -14,21 +14,21 @@ const KNOTS = 8;
 const MAX = 72;
 
 export const PLAN = {
-  slew: 26.1 * DEG, // rad/s, turning speed to count on before lighting the engines
-  torque: 1.01, // share of the turning force to count on
+  slew: 42.8 * DEG, // rad/s, turning speed to count on before lighting the engines
+  torque: 0.953, // share of the turning force to count on
   maxLoad: 450000, // Pa deg, bending load limit: air pressure times angle to the airflow
   calmTilt: 18, // deg, largest lean while braking
-  stormTilt: 26.5,
-  endTilt: 5.28, // deg, still allowed at touchdown ...
-  tiltPerSecond: 9.4, // ... and this much more for every second before
+  stormTilt: 39.4,
+  endTilt: 5.87, // deg, still allowed at touchdown ...
+  tiltPerSecond: 9.02, // ... and this much more for every second before
   wSpeed: 1, // weights: sideways speed at touchdown, per m/s
-  wPlace: 0.023, // distance from the middle, per m
-  wOut: 0.652, // distance outside the free zone, per m
-  wLean: 5.31, // lean at touchdown, per rad
-  wTurn: 3.3, // still turning at touchdown, per rad/s
-  intoWind: 0.0633, // deg of lean into the wind at touchdown, per m/s of wind
-  wCalm: 0.728, // use of large angles, per rad
-  wSmooth: 1.16, // changes along the plan, per rad
+  wPlace: 0.0494, // distance from the middle, per m
+  wOut: 0.515, // distance outside the free zone, per m
+  wLean: 5.32, // lean at touchdown, per rad
+  wTurn: 8.78, // still turning at touchdown, per rad/s
+  intoWind: 0.154, // deg of lean into the wind at touchdown, per m/s of wind
+  wCalm: 1.06, // use of large angles, per rad
+  wSmooth: 2.51, // changes along the plan, per rad
 };
 
 export class SidePlanner {
@@ -100,7 +100,7 @@ export class SidePlanner {
       p.part[i] = s - p.knot[i];
     }
     this.total = total;
-    this.goal = wind10.map((w) => clamp(-w * PLAN.intoWind, -5, 5) * DEG);
+    this.goal = wind10.map((w) => clamp(-w * PLAN.intoWind, -9, 9) * DEG);
     for (let k = 0; k < KNOTS; k++) {
       const tau = total * (1 - SidePlanner.at(k));
       let i = 0;
@@ -152,12 +152,19 @@ export class SidePlanner {
       // Turning: the same control law as the real one, with the turning force there is at this moment
       const eng = p.eng[i]; const fin = q * finTurn;
       const k = (1 - Math.exp(-kRate * dt)) / dt;
-      let ux = (clamp(kAngle * (want[0] - lx), -maxRate, maxRate) - tx) * k;
-      let uz = (clamp(kAngle * (want[1] - lz), -maxRate, maxRate) - tz) * k;
+      // The airflow turns it too: it grips the tall tube above the centre of gravity.
+      const n0 = Math.sqrt(lx * lx + lz * lz) + 1e-9; const s0 = Math.sin(n0) / n0; const c0 = Math.cos(n0);
+      const al = ex * lx * s0 + ey * c0 + ez * lz * s0;
+      const fx = ex - al * lx * s0; const fz = ez - al * lz * s0;
+      const fo = Math.sqrt(Math.max(0, 1 - al * al));
+      const twist = (q * (kcA * fo * (c.length / 2 - this.cg) + finA * finSoft(fo) * high - bodyA * Math.abs(al) * (this.cg - c.liftBaseHeight))) / (p.arm[i] * p.m[i]);
+      let ux = (clamp(kAngle * (want[0] - lx), -maxRate, maxRate) - tx) * k - twist * fx;
+      let uz = (clamp(kAngle * (want[1] - lz), -maxRate, maxRate) - tz) * k - twist * fz;
       const un = Math.sqrt(ux * ux + uz * uz); const most = PLAN.torque * (eng + fin) + 0.004;
       if (un > most) { ux *= most / un; uz *= most / un; }
-      const dx = (tx + 0.5 * ux * dt) * dt; const dz = (tz + 0.5 * uz * dt) * dt;
-      tx += ux * dt; tz += uz * dt;
+      const ax = ux + twist * fx; const az = uz + twist * fz;
+      const dx = (tx + 0.5 * ax * dt) * dt; const dz = (tz + 0.5 * az * dt) * dt;
+      tx += ax * dt; tz += az * dt;
       // Swivelling the engine to turn also pushes the whole rocket the other way for a moment
       const part = (eng * eng) / (eng * eng + fin * fin + 1e-9);
       const kick = p.arm[i] * ((1 - part) / high - part / low);

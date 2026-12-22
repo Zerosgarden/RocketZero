@@ -8,7 +8,7 @@ import { PLAN } from '../src/flight/planner.js';
 
 const [file, seconds = 50] = process.argv.slice(2);
 const KEYS = {
-  TUNE: ['kAngle', 'kRate', 'stormSink', 'stormEnd', 'trouble', 'handover', 'finishShare', 'spare', 'planShare.2', 'endShare'],
+  TUNE: ['kAngle', 'kRate', 'stormSink', 'stormEnd', 'trouble', 'handover', 'finishShare', 'finishPair', 'galeEnd', 'galeSink', 'galeUnder', 'lead', 'spare', 'planShare.2', 'endShare'],
   PLAN: ['wPlace', 'wOut', 'wLean', 'wTurn', 'intoWind', 'wCalm', 'wSmooth', 'torque', 'slew', 'stormTilt', 'endTilt', 'tiltPerSecond'],
 };
 const get = (t, g, k) => (k.includes('.') ? t[g][k.split('.')[0]][k.split('.')[1]] : t[g][k]);
@@ -16,8 +16,8 @@ const set = (t, g, k, v) => { if (k.includes('.')) t[g][k.split('.')[0]][k.split
 const copy = (x) => JSON.parse(JSON.stringify(x));
 
 const CASES = [
-  [16, { wind: 40 }], [6, { wind: 40, site: 'desert' }], [6, { wind: 28 }], [4, { wind: 18 }], [3, { wind: 8 }],
-  [5, { wind: 15, fault: 'engineOut' }],
+  [20, { wind: 40 }], [12, { wind: 40, site: 'desert' }], [6, { wind: 30 }], [4, { wind: 20 }], [3, { wind: 10 }],
+  [3, { wind: 15, fault: 'engineOut' }],
 ];
 const jobsFor = (tune, seed0) => CASES.flatMap(([n, c], j) => Array.from({ length: n }, (_, i) => ({
   seed: seed0 + j * 100 + i, wind: c.wind, site: c.site, tune, limit: 45,
@@ -56,8 +56,11 @@ while (performance.now() < until) {
   const top = s1.map((v, i) => [v, i]).sort((a, b) => b[0] - a[0]).slice(0, 2).map((x) => x[1]).filter((i) => i > 0);
   if (top.length) {
     // Check the promising ones again on fresh flights, against the current best
-    const s2 = await rate([state.best, ...top.map((i) => list[i])], seed0 + 500);
-    const sum = [s1[0] + s2[0], ...top.map((i, j) => s1[i] + s2[j + 1])];
+    // (the first round favours lucky ones, so only the second and third count)
+    const again = [state.best, ...top.map((i) => list[i])];
+    const s2 = await rate(again, seed0 + 300);
+    const s3 = await rate(again, seed0 + 600);
+    const sum = again.map((_, i) => s2[i] + s3[i]);
     const w = sum.indexOf(Math.max(...sum));
     if (w > 0) state.best = list[top[w - 1]];
     last = (Math.max(...sum) / 2).toFixed(3);
