@@ -1,4 +1,4 @@
-// Every number the simulation uses, with where it comes from.
+// The numbers of the rocket and its landing deck, with where they come from.
 //   published : stated in a public source
 //   derived   : calculated from published numbers
 //   estimate  : no public number found; an engineering guess, and labelled as one
@@ -74,6 +74,12 @@ export const SOURCES = {
   deckWidth: estimate(52, 'm', 'Width of the landing deck (widely quoted as 170 ft)'),
   deckLength: estimate(91, 'm', 'Length of the deck (300 ft barge)'),
   deckHeight: estimate(6.5, 'm', 'Deck above the waterline'),
+
+  gimbalPivot: estimate(1.2, 'm', 'Height of the point the engines swivel around, above the bottom of the stage'),
+  liftBaseHeight: estimate(3, 'm', 'Height at which the airflow pushes on the engine end'),
+  legFriction: estimate(0.6, '-', 'Grip of the feet on the deck'),
+  imuHeight: estimate(38, 'm', 'Where the gyros and accelerometers sit'),
+  bendingLimit: estimate(450e3, 'Pa deg', 'How much sideways air load the tube may take: air pressure times angle to the airflow. The autopilot plans within it. The simulation does not break the tube beyond it'),
 };
 
 const v = (k) => SOURCES[k].value;
@@ -92,7 +98,7 @@ export const NOMINAL = Object.freeze({
   gimbalMax: v('gimbalMax') * D,
   gimbalRate: v('gimbalRate') * D,
   gimbalOmega: v('gimbalOmega'),
-  gimbalPivot: 1.2,
+  gimbalPivot: v('gimbalPivot'),
   ignitionDelay: v('ignitionDelay'),
   thrustLag: v('thrustLag'),
   engineX: [0, v('outerEngineOffset'), -v('outerEngineOffset')],
@@ -110,7 +116,7 @@ export const NOMINAL = Object.freeze({
   dragSub: v('dragSub'),
   dragTrans: v('dragTrans'),
   liftSlopeBase: v('liftSlopeBase'),
-  liftBaseHeight: 3,
+  liftBaseHeight: v('liftBaseHeight'),
   crossflowCd: v('crossflowCd'),
   plumeShield: v('plumeShield'),
 
@@ -135,14 +141,14 @@ export const NOMINAL = Object.freeze({
   legDamping: v('legDamping'),
   legCrushForce: v('legCrushForce'),
   legCrushStroke: v('legCrushStroke'),
-  legFriction: 0.6,
+  legFriction: v('legFriction'),
   anchorHold: v('anchorHold'),
   anchorDelay: v('anchorDelay'),
   anchorReach: v('anchorReach'),
   winchSpeed: v('winchSpeed'),
   winchForce: v('winchForce'),
 
-  imuHeight: 38,
+  imuHeight: v('imuHeight'),
 
   deckWidth: v('deckWidth'),
   deckLength: v('deckLength'),

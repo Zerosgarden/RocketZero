@@ -46,8 +46,8 @@ booster.
 - **Broken means broken.** Each engine used for landing has one igniter charge. Cold gas and fuel run out. The leg shock absorbers
   crush once.
 
-Every number is listed in [docs/NUMBERS.md](docs/NUMBERS.md), marked as published, derived or estimated. Many are
-estimates, because the real figures are not public.
+The numbers of the rocket, the deck and the sensors are listed in [docs/NUMBERS.md](docs/NUMBERS.md), marked as published,
+derived or estimated. Most are estimates, because the real figures are not public.
 
 ### Landing in 40 m/s of wind
 

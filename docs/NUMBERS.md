@@ -1,8 +1,8 @@
-# Every number, and where it comes from
+# The numbers, and where they come from
 
-Generated from `src/core/params.js` with `npm run numbers`. Do not edit by hand.
+Generated from `src/core/params.js` and `src/core/sensors.js` with `npm run numbers`. Do not edit by hand.
 
-7 published, 1 derived, 41 estimated. The estimates are engineering guesses because the
+Rocket and deck: 7 published, 1 derived, 46 estimated. The 21 sensor values are all estimated. The estimates are engineering guesses because the
 real figures are not public. They are the first thing to replace if better data turns up.
 
 ## Published
@@ -68,3 +68,34 @@ real figures are not public. They are the first thing to replace if better data 
 | `deckWidth` | 52 m | Width of the landing deck (widely quoted as 170 ft) |
 | `deckLength` | 91 m | Length of the deck (300 ft barge) |
 | `deckHeight` | 6.5 m | Deck above the waterline |
+| `gimbalPivot` | 1.2 m | Height of the point the engines swivel around, above the bottom of the stage |
+| `liftBaseHeight` | 3 m | Height at which the airflow pushes on the engine end |
+| `legFriction` | 0.6  | Grip of the feet on the deck |
+| `imuHeight` | 38 m | Where the gyros and accelerometers sit |
+| `bendingLimit` | 450000 Pa deg | How much sideways air load the tube may take: air pressure times angle to the airflow. The autopilot plans within it. The simulation does not break the tube beyond it |
+
+## Sensors (all estimated)
+
+| Name | Value | What it is |
+| --- | --- | --- |
+| `imuRate` | 200 Hz | Gyros and accelerometers: readings per second |
+| `gpsRate` | 10 Hz | GPS: readings per second |
+| `radarRate` | 20 Hz | Radar altimeter: readings per second |
+| `gyroNoise` | 0.0002 rad/s | Gyro noise per reading |
+| `gyroBias` | 0.00005 rad/s | Constant gyro error (about 10 degrees per hour) |
+| `accelNoise` | 0.03 m/s² | Accelerometer noise per reading |
+| `accelBias` | 0.015 m/s² | Constant accelerometer error |
+| `attitudeError` | 0.0025 rad | Error in the known attitude left over from earlier in the flight |
+| `gpsPosNoise` | 0.25 m | GPS position noise |
+| `gpsPosDrift` | 0.6 m | GPS position error that wanders slowly |
+| `gpsVelNoise` | 0.04 m/s | GPS speed noise |
+| `gpsLatency` | 0.1 s | How late a GPS reading arrives |
+| `radarNoise` | 0.12 m | Radar noise |
+| `radarScale` | 0.002  | Additional radar noise, as a share of the distance |
+| `radarMax` | 2500 m | Radar range |
+| `gimbalNoise` | 0.0009 rad | Error in the reported engine angle |
+| `finNoise` | 0.0017 rad | Error in the reported fin angle |
+| `gaugeBias` | 0.015  | Constant tank gauge error, as a share of the reading |
+| `gaugeNoise` | 0.004  | Tank gauge noise, as a share of the reading |
+| `switchDelay` | 0.03 s | Time until a foot switch reports contact |
+| `switchDead` | 0.03  | Chance that a foot switch does not work at all |

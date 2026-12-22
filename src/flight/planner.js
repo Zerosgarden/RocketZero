@@ -5,7 +5,7 @@
 // This matters because leaning does different things at different speeds: falling fast, the airflow
 // pushes a leaning rocket one way; slower, its own thrust pushes it the other way.
 import { DEG, clamp } from '../core/math.js';
-import { massProperties } from '../core/params.js';
+import { massProperties, SOURCES } from '../core/params.js';
 
 // Grid fins stall softly: less force per angle at large angles.
 export const finSoft = (a) => 1 / (1 + 1.5 * a * a);
@@ -16,7 +16,7 @@ const MAX = 72;
 export const PLAN = {
   slew: 42.8 * DEG, // rad/s, turning speed to count on before lighting the engines
   torque: 0.953, // share of the turning force to count on
-  maxLoad: 450000, // Pa deg, bending load limit: air pressure times angle to the airflow
+  maxLoad: SOURCES.bendingLimit.value, // air pressure times angle to the airflow
   calmTilt: 18, // deg, largest lean while braking
   stormTilt: 39.4,
   endTilt: 5.87, // deg, still allowed at touchdown ...
