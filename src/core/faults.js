@@ -3,6 +3,8 @@ import { clamp } from './math.js';
 
 export const FAULTS = {
   gust: (sim) => sim.env.gust(20, 2.6),
+  // Holding on to the rocket. The force itself is set every frame while the player pulls.
+  grab: (sim, { h }) => { sim.vehicle.pull = { f: [0, 0, 0], h }; },
   // A shove: `f` in newtons (world frame), at height `h` on the body.
   shove: (sim, { f, h = 21, time = 0.35 }) => sim.vehicle.pushes.push({ f, h, until: sim.vehicle.t + time }),
   // Kills an engine that is burning, or else the next one it would use. Can be done three times.

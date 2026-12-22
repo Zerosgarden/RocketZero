@@ -1,7 +1,8 @@
-// Camera work: one automatic director and three fixed views. Also handles dragging.
+// Camera work: an automatic director, three fixed views and free flight. Also handles grabbing the rocket.
 import * as THREE from 'three';
 
-export const SHOVE_MAX = 420e3; // newtons, held for 0.35 s
+export const PULL_MAX = 700e3; // newtons, almost three times the weight of the rocket
+const GRIP = 2.5e4; // N s/m, keeps the rocket from swinging wildly on the hand
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -18,7 +19,11 @@ export class Director {
     this.time = 0;
     this.look = V(0, 0, 0);
     this.grab = null;
-    this.onShove = null;
+    this.onGrab = null;
+    this.onRelease = null;
+    this.onFly = null;
+    this.keys = new Set();
+    this.fly = { pos: V(0, 0, 0), yaw: 0, pitch: 0, vel: V(0, 0, 0), speed: 45, follow: true, base: null };
     this.arrow = document.getElementById('pull');
     this.bind();
   }
@@ -28,32 +33,72 @@ export class Director {
   bind() {
     const c = this.canvas;
     let last = null;
-    const at = (e) => [e.clientX, e.clientY];
     c.addEventListener('pointerdown', (e) => {
       c.setPointerCapture(e.pointerId);
       const hit = this.near(e.clientX, e.clientY);
-      if (hit) this.grab = { ...hit, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY };
-      last = at(e);
+      if (hit) {
+        this.grab = { h: hit.h, x: e.clientX, y: e.clientY };
+        c.classList.add('holding');
+        this.onGrab?.(this.grab);
+      }
+      last = [e.clientX, e.clientY];
     });
     c.addEventListener('pointermove', (e) => {
-      if (!last) { c.classList.toggle('shove', Boolean(this.near(e.clientX, e.clientY))); return; }
-      if (this.grab) { this.grab.x = e.clientX; this.grab.y = e.clientY; this.drawArrow(); return; }
-      this.turn -= (e.clientX - last[0]) * 0.005;
-      this.lift = Math.max(-0.5, Math.min(1.1, this.lift + (e.clientY - last[1]) * 0.004));
-      last = at(e);
-    });
-    const end = () => {
-      if (this.grab) {
-        const { dir, strength } = this.pull();
-        if (strength > 0.08) this.onShove?.(dir, strength);
-        this.grab = null;
-        this.arrow.toggleAttribute('hidden', true);
+      this.mouse = [e.clientX, e.clientY];
+      if (!last) return;
+      if (this.grab) { this.grab.x = e.clientX; this.grab.y = e.clientY; return; }
+      const dx = e.clientX - last[0]; const dy = e.clientY - last[1];
+      last = [e.clientX, e.clientY];
+      if (this.mode === 'fly') {
+        this.fly.yaw -= dx * 0.0032;
+        this.fly.pitch = Math.max(-1.5, Math.min(1.5, this.fly.pitch - dy * 0.0032));
+        return;
       }
-      last = null;
-    };
+      this.turn -= dx * 0.005;
+      this.lift = Math.max(-0.5, Math.min(1.1, this.lift + dy * 0.004));
+    });
+    c.addEventListener('pointerleave', () => { this.mouse = null; });
+    const end = () => { last = null; this.letGo(); };
     c.addEventListener('pointerup', end);
-    c.addEventListener('pointercancel', () => { this.grab = null; last = null; this.arrow.toggleAttribute('hidden', true); });
-    c.addEventListener('wheel', (e) => { e.preventDefault(); this.zoom = Math.max(0.45, Math.min(2.6, this.zoom * Math.exp(e.deltaY * 0.0012))); }, { passive: false });
+    c.addEventListener('pointercancel', end);
+    c.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      if (this.mode === 'fly') this.fly.speed = Math.max(5, Math.min(600, this.fly.speed * Math.exp(-e.deltaY * 0.0015)));
+      else this.zoom = Math.max(0.45, Math.min(2.6, this.zoom * Math.exp(e.deltaY * 0.0012)));
+    }, { passive: false });
+
+    // W A S D and Q E fly, wherever these keys sit on the keyboard
+    const FLY = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE'];
+    addEventListener('keydown', (e) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (FLY.includes(e.code)) {
+        this.keys.add(e.code);
+        if (this.mode !== 'fly') this.onFly?.();
+      } else if (e.code.startsWith('Shift')) this.keys.add('Shift');
+      else if (e.code === 'KeyF' && !e.repeat && this.mode === 'fly') { this.fly.follow = !this.fly.follow; this.onFollow?.(this.fly.follow); }
+    });
+    addEventListener('keyup', (e) => { this.keys.delete(e.code.startsWith('Shift') ? 'Shift' : e.code); });
+    addEventListener('blur', () => { this.keys.clear(); this.letGo(); });
+  }
+
+  letGo() {
+    if (!this.grab) return;
+    this.grab = null;
+    this.canvas.classList.remove('holding');
+    this.arrow.toggleAttribute('hidden', true);
+    this.onRelease?.();
+  }
+
+  // Take over from wherever the camera is right now
+  startFlying() {
+    const f = this.fly;
+    const d = V(0, 0, -1).applyQuaternion(this.camera.quaternion);
+    f.pos.copy(this.camera.position);
+    f.yaw = Math.atan2(-d.x, -d.z);
+    f.pitch = Math.asin(Math.max(-1, Math.min(1, d.y)));
+    f.vel.set(0, 0, 0);
+    f.base = null;
+    f.follow = true;
   }
 
   // Is the pointer on the rocket? Returns the height on the body.
@@ -66,32 +111,70 @@ export class Director {
     const dx = b[0] - a[0]; const dy = b[1] - a[1];
     const t = Math.max(0, Math.min(1, ((px - a[0]) * dx + (py - a[1]) * dy) / (dx * dx + dy * dy + 1e-6)));
     const d = Math.hypot(px - a[0] - t * dx, py - a[1] - t * dy);
-    return d < 34 ? { h: t * v.p.length } : null;
+    // Generous reach: half the length of the rocket on screen, but at least a fingertip
+    const reach = Math.max(46, Math.min(90, Math.hypot(dx, dy) * 0.16));
+    return d < reach ? { h: t * v.p.length } : null;
   }
 
-  drawArrow() {
+  // Where the held spot is on screen, and the force of the hand in newtons (world frame).
+  // Works like a rubber band between the rocket and the pointer: further is stronger.
+  pullForce(vehicle) {
     const g = this.grab;
-    const [line, head, text] = this.arrow.children;
-    const { strength } = this.pull();
-    const a = Math.atan2(g.y - g.y0, g.x - g.x0);
-    line.setAttribute('x1', g.x0); line.setAttribute('y1', g.y0);
-    line.setAttribute('x2', g.x - Math.cos(a) * 9); line.setAttribute('y2', g.y - Math.sin(a) * 9);
-    const p = (r, t) => `${g.x + Math.cos(a + t) * r},${g.y + Math.sin(a + t) * r}`;
-    head.setAttribute('d', `M${g.x},${g.y}L${p(-19, 0.42)}L${p(-19, -0.42)}Z`);
-    text.setAttribute('x', g.x + (Math.cos(a) < 0 ? -16 : 16)); text.setAttribute('y', g.y + 5);
-    text.setAttribute('text-anchor', Math.cos(a) < 0 ? 'end' : 'start');
-    text.textContent = `${Math.round((strength * SHOVE_MAX) / 1000)} kN`;
+    const at = V(...vehicle.point([0, g.h, 0]));
+    const cam = this.camera;
+    const s = at.clone().project(cam);
+    const sx = ((s.x + 1) / 2) * innerWidth; const sy = ((1 - s.y) / 2) * innerHeight;
+    const dx = g.x - sx; const dy = g.y - sy;
+    const right = V(1, 0, 0).applyQuaternion(cam.quaternion);
+    const up = V(0, 1, 0).applyQuaternion(cam.quaternion);
+    const far = Math.hypot(dx, dy);
+    const strength = Math.min(1, Math.max(0, far - 10) / (innerHeight * 0.32));
+    const f = right.multiplyScalar(dx).addScaledVector(up, -dy);
+    if (f.lengthSq() > 0) f.normalize().multiplyScalar(strength * PULL_MAX);
+    // Damping against the movement of the picture, so it follows the hand instead of oscillating
+    const slip = V(...vehicle.pointVelocity([0, g.h, 0])).sub(this.drift(vehicle));
+    f.addScaledVector(slip, -GRIP * Math.min(1, strength * 2.5));
+    if (f.length() > PULL_MAX) f.setLength(PULL_MAX);
+    this.drawArrow(sx, sy, g.x, g.y, f.length());
+    return [f.x, f.y, f.z];
+  }
+
+  // How fast the picture itself moves through the world
+  drift(vehicle) {
+    if (this.now === 'chase' || this.now === 'onboard') return V(...vehicle.v);
+    if (this.now !== 'fly') return V(0, 0, 0);
+    return this.fly.follow ? V(...vehicle.v).add(this.fly.vel) : this.fly.vel.clone();
+  }
+
+  drawArrow(x0, y0, x1, y1, newtons) {
+    const [line, spot, text] = this.arrow.children;
+    line.setAttribute('x1', x0); line.setAttribute('y1', y0); line.setAttribute('x2', x1); line.setAttribute('y2', y1);
+    line.style.strokeWidth = 2 + (newtons / PULL_MAX) * 5;
+    spot.setAttribute('cx', x0); spot.setAttribute('cy', y0);
+    const left = x1 < x0;
+    text.setAttribute('x', x1 + (left ? -22 : 22)); text.setAttribute('y', y1 + 5);
+    text.setAttribute('text-anchor', left ? 'end' : 'start');
+    text.textContent = `${Math.round(newtons / 1000)} kN`;
     this.arrow.toggleAttribute('hidden', false);
   }
 
-  pull() {
-    const g = this.grab;
-    const x = g.x - g.x0; const y = g.y - g.y0;
-    const right = V(1, 0, 0).applyQuaternion(this.camera.quaternion);
-    const up = V(0, 1, 0).applyQuaternion(this.camera.quaternion);
-    const dir = right.multiplyScalar(x).addScaledVector(up, -y);
-    const strength = Math.min(1, Math.hypot(x, y) / (innerHeight * 0.3));
-    return { dir: dir.lengthSq() > 0 ? dir.normalize() : V(1, 0, 0), strength };
+  flyUpdate(dt, sim, base) {
+    const f = this.fly; const k = this.keys; const v = sim.vehicle;
+    const on = (c) => (k.has(c) ? 1 : 0);
+    const cy = Math.cos(f.yaw); const sy = Math.sin(f.yaw); const cp = Math.cos(f.pitch);
+    const ahead = V(-sy * cp, Math.sin(f.pitch), -cy * cp);
+    const right = V(cy, 0, -sy);
+    const want = ahead.multiplyScalar(on('KeyW') - on('KeyS')).addScaledVector(right, on('KeyD') - on('KeyA')).add(V(0, on('KeyE') - on('KeyQ'), 0));
+    if (want.lengthSq() > 0) want.normalize().multiplyScalar(f.speed * (k.has('Shift') ? 5 : 1));
+    f.vel.lerp(want, 1 - Math.exp(-dt * 7));
+    // Travel along with the falling rocket, unless told to let go
+    if (f.follow && f.base && !v.wreck) f.pos.add(base.clone().sub(f.base));
+    f.base = base.clone();
+    f.pos.addScaledVector(f.vel, dt);
+    const floor = sim.env.surface(f.pos.x, f.pos.z) + 1.7;
+    if (f.pos.y < floor) f.pos.y = floor;
+    f.pos.x = Math.max(-9000, Math.min(9000, f.pos.x)); f.pos.z = Math.max(-9000, Math.min(9000, f.pos.z)); f.pos.y = Math.min(6000, f.pos.y);
+    return f.pos.clone().add(V(-sy * cp, Math.sin(f.pitch), -cy * cp).multiplyScalar(50));
   }
 
   update(dt, sim, h) {
@@ -139,6 +222,10 @@ export class Director {
       const hx = ship.x + (base.x - ship.x) * w;
       const hz = ship.z + (base.z - ship.z) * w;
       look.set(hx, pos.y + Math.tan(m) * d, hz);
+    } else if (mode === 'fly') {
+      look.copy(this.flyUpdate(dt, sim, base));
+      pos.copy(this.fly.pos);
+      fov = portrait ? 66 : 55;
     } else {
       const p = v.point([v.p.diameter / 2 + 1.05, 35.5, 1.1]);
       pos.set(...p);
@@ -148,7 +235,7 @@ export class Director {
 
     // Follow smoothly within a shot, jump between shots
     const k = cut || mode === 'onboard' ? 1 : 1 - Math.exp(-dt * 5);
-    if (mode === 'chase' || mode === 'onboard') { cam.position.copy(pos); this.look.copy(look); } else {
+    if (mode === 'chase' || mode === 'onboard' || mode === 'fly') { cam.position.copy(pos); this.look.copy(look); } else {
       cam.position.lerp(pos, k);
       this.look.lerp(look, k);
     }
@@ -157,7 +244,7 @@ export class Director {
     const T = v.wreck ? 0 : v.engines.reduce((s, e) => s + e.thrust, 0) / v.p.thrustSL;
     const dist = cam.position.distanceTo(base);
     const rumble = mode === 'onboard' ? 0.018 * T : Math.min(0.25, (T * 14) / Math.max(40, dist)) * 0.35;
-    const s = rumble + this.shake * 1.1;
+    const s = (rumble + this.shake * 1.1) * (mode === 'fly' ? 0.35 : 1);
     if (s > 0.001) {
       const t = this.time * 31;
       cam.position.x += Math.sin(t * 1.3) * s * 0.5;
@@ -168,5 +255,6 @@ export class Director {
     cam.lookAt(this.look);
     cam.updateProjectionMatrix();
     cam.updateMatrixWorld();
+    if (!this.grab) this.canvas.classList.toggle('reach', Boolean(this.mouse && this.near(...this.mouse)));
   }
 }

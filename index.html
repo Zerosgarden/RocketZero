@@ -14,7 +14,7 @@
 <body>
 <canvas id="view" aria-label="A rocket falling towards a ship at sea"></canvas>
 
-<svg id="pull" hidden aria-hidden="true"><line/><path/><text></text></svg>
+<svg id="pull" hidden aria-hidden="true"><line/><circle r="7"/><text></text></svg>
 
 <div id="intro"><h1>It lands itself.<br>Stop it.</h1></div>
 
@@ -27,18 +27,26 @@
   <div class="bar"><dt>Fuel</dt><dd><i id="t-fuel"></i></dd></div>
 </dl>
 
+<nav id="places" aria-label="Landing place">
+  <button data-place="ship" aria-pressed="true">Ship</button>
+  <button data-place="coast" aria-pressed="false">Coast</button>
+  <button data-place="desert" aria-pressed="false">Desert</button>
+</nav>
+
 <nav id="cams" aria-label="Camera">
   <button data-cam="auto" aria-pressed="true">Auto</button>
   <button data-cam="chase" aria-pressed="false">Chase</button>
   <button data-cam="ship" aria-pressed="false">Ship</button>
   <button data-cam="onboard" aria-pressed="false">Onboard</button>
+  <button data-cam="fly" aria-pressed="false">Fly</button>
 </nav>
 
 <div id="tools" role="toolbar" aria-label="Sabotage">
-  <label id="wind"><span>Wind <output id="w-out">5</output> m/s</span><input id="w-in" type="range" min="0" max="40" step="1" value="5" aria-label="Wind in metres per second"></label>
+  <label id="wind"><span>Wind <output id="w-out">5</output> m/s</span><input id="w-in" type="range" min="0" max="70" step="1" value="5" aria-label="Wind in metres per second"></label>
   <div id="acts"></div>
 </div>
-<p id="hint">Drag the rocket to shove it</p>
+<p id="hint">Grab the rocket and pull</p>
+<p id="keys" data-follow="true"><span>W A S D to fly</span><span>Q down, E up</span><span>Shift faster</span><span class="with">F to stop following the rocket</span><span class="without">F to follow the rocket</span></p>
 
 <section id="end" hidden aria-live="polite">
   <h2 id="e-title"></h2>

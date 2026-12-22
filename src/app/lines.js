@@ -48,6 +48,15 @@ class Strip {
 
 const RES = new THREE.Vector2();
 
+function resample(p, n) {
+  if (p.length < 2) return [];
+  return Array.from({ length: n }, (_, i) => {
+    const x = (i / (n - 1)) * (p.length - 1);
+    const k = Math.min(p.length - 2, Math.floor(x));
+    return [0, 1, 2].map((a) => p[k][a] + (p[k + 1][a] - p[k][a]) * (x - k));
+  });
+}
+
 export class PlanLine {
   constructor() {
     this.s = new Strip(48 + 40, true);
@@ -56,7 +65,7 @@ export class PlanLine {
   }
 
   update(sim, camera, renderer, t, h) {
-    const pts = sim.vehicle.wreck || sim.outcome ? [] : sim.autopilot.plan(48);
+    const pts = sim.vehicle.wreck || sim.outcome ? [] : resample(sim.autopilot.plan(), 49);
     const show = pts.length > 1 && h > 14 ? 1 : 0;
     this.alpha += (show - this.alpha) * 0.08;
     this.mesh.visible = this.alpha > 0.02;

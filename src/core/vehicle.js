@@ -37,6 +37,7 @@ export class Vehicle {
     this.legDeploy = 0; // 0 folded .. 1 locked
     this.leak = 0; // kg/s, sabotage
 
+    this.pull = null; // the player's hand: { f: [world N], h: height on the body }
     this.pushes = []; // external forces: { f:[world N], h: height on the body, until }
     this.t = 0;
     this.wreck = null; // set when the structure is lost
@@ -100,6 +101,11 @@ export class Vehicle {
     for (const s of this.pushes) {
       const f = qRotateInv(this.q, s.f);
       push(f[0], f[1], f[2], 0, s.h, 0);
+    }
+
+    if (this.pull) {
+      const f = qRotateInv(this.q, this.pull.f);
+      push(f[0], f[1], f[2], 0, this.pull.h, 0);
     }
 
     this.contactForces(push, env, dt, cmd.anchor);

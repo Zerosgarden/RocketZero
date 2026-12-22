@@ -78,8 +78,12 @@ export class Simulation {
   }
 
   advance(seconds) {
-    const n = Math.round(seconds / this.dt);
-    for (let i = 0; i < n; i++) this.step();
+    // Keep the remainder for next time, otherwise the clock would run fast or slow
+    this.owed = (this.owed || 0) + seconds;
+    while (this.owed >= this.dt - 1e-9) {
+      this.owed -= this.dt;
+      this.step();
+    }
   }
 
   // Fly until the outcome is clear.

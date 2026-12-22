@@ -2,7 +2,7 @@
 
 Generated from `src/core/params.js` with `npm run numbers`. Do not edit by hand.
 
-7 published, 1 derived, 36 estimated. The estimates are engineering guesses because the
+7 published, 1 derived, 41 estimated. The estimates are engineering guesses because the
 real figures are not public. They are the first thing to replace if better data turns up.
 
 ## Published
@@ -58,8 +58,13 @@ real figures are not public. They are the first thing to replace if better data 
 | `legDeployTime` | 2 s | Time to fold out and lock |
 | `legStiffness` | 1800000 N/m | Per leg |
 | `legDamping` | 350000 N s/m | Per leg: the struts swallow a bounce instead of springing back |
-| `legCrushForce` | 300000 N | Per leg: above this the crush core folds for good |
-| `legCrushStroke` | 0.6 m | Per leg: length of the crush core |
+| `legCrushForce` | 450000 N | Per leg: above this the crush core folds for good. Chosen for storms, where the legs also carry the pull of the anchors |
+| `legCrushStroke` | 0.8 m | Per leg: length of the crush core |
+| `anchorHold` | 200000 N | Per foot: a small charge shoots an anchor on a cable into the ground at touchdown. US Navy tests of such anchors: 45 to 225 kN, depending on the ground (https://apps.dtic.mil/sti/pdfs/ADA026202.pdf) |
+| `anchorDelay` | 0.12 s | From the trigger until the anchors hold |
+| `anchorReach` | 2 m | How far a foot may still be off the ground when its anchor is fired |
+| `winchSpeed` | 0.8 m/s | How fast the anchor cable is pulled in |
+| `winchForce` | 40000 N | How hard the winch pulls. Its brake then holds far more, up to the strength of the anchor |
 | `deckWidth` | 52 m | Width of the landing deck (widely quoted as 170 ft) |
 | `deckLength` | 91 m | Length of the deck (300 ft barge) |
 | `deckHeight` | 6.5 m | Deck above the waterline |
