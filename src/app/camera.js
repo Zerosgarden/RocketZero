@@ -253,6 +253,8 @@ export class Director {
     }
     if (mode === 'onboard') cam.up.copy(V(...v.point([-1, 0, 0])).sub(base).normalize()); else cam.up.set(0, 1, 0);
     cam.lookAt(this.look);
+    // Nothing is close when flying high: moving the near limit out keeps far surfaces sorted
+    cam.near = Math.max(0.8, Math.min(30, 0.2 * Math.min(cam.position.y - 130, cam.position.distanceTo(mid) - 40)));
     cam.updateProjectionMatrix();
     cam.updateMatrixWorld();
     if (!this.grab) this.canvas.classList.toggle('reach', Boolean(this.mouse && this.near(...this.mouse)));

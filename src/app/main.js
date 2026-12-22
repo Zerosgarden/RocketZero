@@ -27,7 +27,7 @@ renderer.toneMappingExposure = 1.12;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(42, 1, 0.8, 60000);
+const camera = new THREE.PerspectiveCamera(42, 1, 0.8, 400000);
 
 const sky = createSky();
 const sea = createSea();
@@ -266,6 +266,7 @@ function draw(dt) {
   if (ground) ground[0].material.uniforms.uFire.value.set(fire.light.position.x, Math.max(1.5, fire.light.position.y), fire.light.position.z, fire.power * 0.8 + fire.flash * 5);
   const su = sea.material.uniforms;
   su.uTime.value = clock;
+  su.uShore.value = place === 'coast' ? 1 : 0;
   su.uSea.value = Math.max(sim.env.sea, sim.env.wind10 / 45);
   if (place === 'ship') su.uShip.value.set(sim.env.ship.x, sim.env.ship.z, NOMINAL.deckLength / 2, NOMINAL.deckWidth / 2);
   else su.uShip.value.set(1e6, 1e6, 1, 1);

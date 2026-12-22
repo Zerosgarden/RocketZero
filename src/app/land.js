@@ -1,30 +1,12 @@
 // Solid ground: a launch site by the sea at blue hour, and a dry salt lake in the evening sun.
 import * as THREE from 'three';
-import { groundMaterial } from './world.js';
+import { discGeometry, groundMaterial } from './world.js';
 
 const std = (color, roughness = 0.85, metalness = 0.1, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness, metalness, ...extra });
 
 function dice(seed) {
   let s = seed;
   return () => { s = (s * 16807) % 2147483647; return s / 2147483647; };
-}
-
-function ringGeometry() {
-  const rings = 130; const seg = 128; const pos = []; const idx = [];
-  for (let i = 0; i <= rings; i++) {
-    const r = i === 0 ? 0 : 5 * i + 34000 * (i / rings) ** 7;
-    for (let j = 0; j < seg; j++) { const a = (j / seg) * Math.PI * 2; pos.push(Math.cos(a) * r, 0, Math.sin(a) * r); }
-  }
-  for (let i = 0; i < rings; i++) {
-    for (let j = 0; j < seg; j++) {
-      const a = i * seg + j; const b = i * seg + ((j + 1) % seg);
-      idx.push(a, b, a + seg, b, b + seg, a + seg);
-    }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setIndex(idx);
-  return g;
 }
 
 // The landing mark, with burn marks from earlier visits
@@ -86,33 +68,51 @@ function shadowCatcher() {
   return m;
 }
 
+// A ring of mountains around the lake, as real relief: it has to hold up from the ground and from above
 function mountains() {
   const rnd = dice(17);
-  const group = new THREE.Group();
-  for (const [dist, height, seed] of [[15500, 1500, 3], [10800, 820, 8]]) {
-    const n = 420; const pos = []; const idx = [];
-    const ph = Array.from({ length: 7 }, () => rnd() * 7);
-    for (let i = 0; i <= n; i++) {
-      const a = (i / n) * Math.PI * 2;
-      let h = 0;
-      for (let o = 0; o < 7; o++) h += (1 - Math.abs(Math.sin(a * (2.5 + seed * 0.3) * 1.9 ** o + ph[o]))) / 1.9 ** o;
-      h = height * Math.max(0.05, (h / 2.1) ** 1.8 * (0.55 + 0.45 * Math.sin(a * 2 + seed)) + 0.08);
-      pos.push(Math.cos(a) * dist, -60, Math.sin(a) * dist, Math.cos(a) * (dist + h * 1.6), h, Math.sin(a) * (dist + h * 1.6));
-      if (i < n) idx.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2);
+  const G = 64;
+  const grid = Array.from({ length: G * G }, rnd);
+  const at = (x, y) => grid[(((y % G) + G) % G) * G + (((x % G) + G) % G)];
+  const noise = (x, y) => {
+    const i = Math.floor(x); const j = Math.floor(y);
+    let u = x - i; let v = y - j;
+    u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v);
+    return (at(i, j) * (1 - u) + at(i + 1, j) * u) * (1 - v) + (at(i, j + 1) * (1 - u) + at(i + 1, j + 1) * u) * v;
+  };
+  const step = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  const height = (x, z) => {
+    let h = 0; let amp = 0.55; let f = 1 / 3900; let keep = 1;
+    for (let o = 0; o < 5; o++) {
+      const ridge = (1 - Math.abs(2 * noise(x * f + 9.3 + o * 7.1, z * f + 4.7 + o * 3.3) - 1)) ** 2;
+      h += amp * ridge * keep; keep = 0.35 + 0.65 * ridge; amp *= 0.5; f *= 2.13;
     }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    g.setIndex(idx);
-    const m = new THREE.Mesh(g, groundMaterial(2));
-    m.frustumCulled = false;
-    group.add(m);
+    const mass = step(0.18, 0.62, noise(x / 6100 + 21, z / 6100 + 2)); // passes and high groups
+    const r = Math.hypot(x, z);
+    return 1500 * (0.25 + 0.75 * mass) * h * step(9300, 13500, r) * (1 - 0.75 * step(17500, 26000, r)) * (1 - step(24000, 30000, r)) - 6;
+  };
+  const n = 560; const rows = 44; const pos = []; const idx = [];
+  for (let j = 0; j <= rows; j++) {
+    const r = 9200 + 21000 * (j / rows) ** 1.35;
+    for (let i = 0; i < n; i++) {
+      const a = ((i + (j % 2) / 2) / n) * Math.PI * 2;
+      const x = Math.cos(a) * r; const z = Math.sin(a) * r;
+      pos.push(x, height(x, z), z);
+      if (j < rows) { const p = j * n + i; const q = j * n + ((i + 1) % n); idx.push(p, q, p + n, q, q + n, p + n); }
+    }
   }
-  return group;
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  const m = new THREE.Mesh(g, groundMaterial(2));
+  m.frustumCulled = false;
+  return m;
 }
 
 export function createDesert() {
   const g = new THREE.Group();
-  const ground = new THREE.Mesh(ringGeometry(), groundMaterial(1));
+  const ground = new THREE.Mesh(discGeometry(5), groundMaterial(1));
   ground.frustumCulled = false;
   g.add(ground, mountains(), shadowCatcher(), pad(62, false));
   g.userData.ground = [ground];
@@ -130,7 +130,7 @@ export function createDesert() {
 
 export function createCoast() {
   const g = new THREE.Group();
-  const ground = new THREE.Mesh(ringGeometry(), groundMaterial(0));
+  const ground = new THREE.Mesh(discGeometry(5), groundMaterial(0));
   ground.frustumCulled = false;
   g.add(ground, shadowCatcher(), pad(62, true));
   g.userData.ground = [ground];
