@@ -5,18 +5,26 @@ export const FAULTS = {
   gust: (sim) => sim.env.gust(20, 2.6),
   // A shove: `f` in newtons (world frame), at height `h` on the body.
   shove: (sim, { f, h = 21, time = 0.35 }) => sim.vehicle.pushes.push({ f, h, until: sim.vehicle.t + time }),
+  // Kills an engine that is burning, or else the next one it would use. Can be done three times.
   engineOut: (sim) => {
-    const e = sim.vehicle.engines[0];
+    const all = sim.vehicle.engines;
+    const alive = (e) => e.state !== 'dead' && (e.starts > 0 || e.state !== 'off');
+    const e = all.find((x) => x.state === 'running' || x.state === 'starting') || sim.autopilot.set.map((i) => all[i]).find(alive) || all.find(alive);
+    if (!e) return;
     e.state = 'dead';
     e.starts = 0;
   },
   engineWeak: (sim, { left = 0.7 } = {}) => sim.vehicle.engines.forEach((e) => { e.health = Math.min(e.health, left); }),
-  gimbalStuck: (sim) => { sim.vehicle.engines[0].stuck = true; },
+  gimbalStuck: (sim) => {
+    const all = sim.vehicle.engines;
+    (all.find((x) => x.state === 'running') || all[sim.autopilot.set[0]]).stuck = true;
+  },
   finStuck: (sim, { i = 0 } = {}) => { sim.vehicle.fins[i].stuck = true; },
+  radarOut: (sim) => { sim.sensors.radarOk = false; },
   gpsOut: (sim) => { sim.sensors.gpsOk = false; },
   leak: (sim, { rate = 90 } = {}) => { sim.vehicle.leak = rate; },
   shipAdrift: (sim, { on = true } = {}) => { sim.env.ship.adrift = on; },
-  wind: (sim, { speed }) => { sim.env.wind10 = clamp(speed, 0, 45); },
+  wind: (sim, { speed }) => { sim.env.wind10 = clamp(speed, 0, 90); },
   sea: (sim, { state }) => { sim.env.seaGoal = clamp(state, 0, 1); },
 };
 

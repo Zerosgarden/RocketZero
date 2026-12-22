@@ -33,7 +33,7 @@ export class Vehicle {
     this.fins = [0, 1, 2, 3].map(() => ({ d: 0, stuck: false }));
     this.rcs = [0, 0, 0];
     this.gas = p.rcsGas;
-    this.legs = LEG_AZIMUTH.map(() => ({ crush: 0, broken: false, contact: false, load: 0, anchor: null }));
+    this.legs = LEG_AZIMUTH.map(() => ({ crush: 0, broken: false, contact: false, load: 0, anchor: null, firm: 0, held: false, spent: false, cable: 0 }));
     this.legDeploy = 0; // 0 folded .. 1 locked
     this.leak = 0; // kg/s, sabotage
 
@@ -102,7 +102,7 @@ export class Vehicle {
       push(f[0], f[1], f[2], 0, s.h, 0);
     }
 
-    this.contactForces(push, env, dt);
+    this.contactForces(push, env, dt, cmd.anchor);
 
     const Fw = qRotate(this.q, F);
     const g = env.gravity(this.r[1]);
@@ -255,11 +255,11 @@ export class Vehicle {
     }
   }
 
-  contactForces(push, env, dt) {
+  contactForces(push, env, dt, armed) {
     const p = this.p;
     if (this.legDeploy < 1) return;
     const base = this.point([0, 0, 0]);
-    if (base[1] > p.deckHeight + 25) return;
+    if (base[1] > env.site.height + 25) return;
     for (let i = 0; i < 4; i++) {
       const leg = this.legs[i];
       leg.contact = false;
@@ -269,17 +269,45 @@ export class Vehicle {
       const pos = this.point(fb);
       if (!env.onDeck(pos[0], pos[2])) { leg.anchor = null; continue; }
       const pen = env.surface(pos[0], pos[2]) - pos[1];
-      if (pen <= 0) { leg.anchor = null; continue; }
+      const gap = pen - leg.crush; // above zero: the leg is being pressed; a crushed leg is shorter
+
+      // After the first contact every foot near the ground shoots its anchor, once.
+      if (armed && this.firstContact && !leg.spent && -gap < p.anchorReach) {
+        leg.firm += dt;
+        if (leg.firm > p.anchorDelay) {
+          leg.spent = true;
+          leg.held = true;
+          leg.cable = Math.max(0, -gap);
+        }
+      }
+      if (gap <= 0) {
+        if (!leg.held) { leg.anchor = null; continue; }
+        // In the air on its cable: the winch pulls it down, until the anchor rips out.
+        const v0 = this.pointVelocity(fb);
+        const rise = v0[1] - env.surfaceVelocity(pos[0], pos[2]);
+        let pull = Math.max(0, p.legStiffness * (-gap - leg.cable) + 0.3 * p.legDamping * rise);
+        const clutch = 0.9 * p.anchorHold;
+        if (pull > clutch) {
+          // The winch slips and lets out cable instead of tearing the anchor out
+          pull = clutch;
+          leg.cable = Math.max(leg.cable, -gap - clutch / p.legStiffness);
+        } else if (pull < p.winchForce) leg.cable = Math.max(0, leg.cable - p.winchSpeed * dt);
+        if (leg.cable > 1.5 * p.anchorReach) { leg.held = false; leg.anchor = null; continue; }
+        const side = this.grip(leg, pos, v0, env, p.anchorHold);
+        const f = qRotateInv(this.q, [side[0], -pull, side[1]]);
+        push(f[0], f[1], f[2], fb[0], fb[1], fb[2]);
+        leg.contact = -gap < 0.05;
+        continue;
+      }
 
       const vel = this.pointVelocity(fb);
       const vn = vel[1] - env.surfaceVelocity(pos[0], pos[2]);
       if (!this.firstContact) this.recordContact(env);
-      let spring = p.legStiffness * (pen - leg.crush);
+      let spring = p.legStiffness * gap;
       if (spring > p.legCrushForce) {
         leg.crush = pen - p.legCrushForce / p.legStiffness; // the crush core folds for good
         spring = p.legCrushForce;
       }
-      if (spring <= 0) { leg.anchor = null; continue; }
       const fn = clamp(spring - p.legDamping * vn, 0, p.legCrushForce * 1.25);
       if (leg.crush > p.legCrushStroke) {
         leg.broken = true;
@@ -289,22 +317,26 @@ export class Vehicle {
       leg.contact = true;
       leg.load = fn;
 
-      // Friction with a grip point that slides once the limit is reached
-      const dx = pos[0] - env.ship.x;
-      const dz = pos[2] - env.ship.z;
-      if (!leg.anchor) leg.anchor = [dx, dz];
-      let fx = -6e5 * (dx - leg.anchor[0]) - 6e4 * (vel[0] - env.ship.vx);
-      let fz = -6e5 * (dz - leg.anchor[1]) - 6e4 * (vel[2] - env.ship.vz);
-      const ff = Math.sqrt(fx * fx + fz * fz);
-      const limit = p.legFriction * fn;
-      if (ff > limit) {
-        fx *= limit / ff;
-        fz *= limit / ff;
-        leg.anchor = [dx, dz];
-      }
+      const [fx, fz] = this.grip(leg, pos, vel, env, p.legFriction * fn + (leg.held ? p.anchorHold : 0));
       const f = qRotateInv(this.q, [fx, fn, fz]);
       push(f[0], f[1], f[2], fb[0], fb[1], fb[2]);
     }
+  }
+
+  // Sideways hold: a grip point that slides once the limit is reached.
+  grip(leg, pos, vel, env, limit) {
+    const dx = pos[0] - env.ship.x;
+    const dz = pos[2] - env.ship.z;
+    if (!leg.anchor) leg.anchor = [dx, dz];
+    let fx = -6e5 * (dx - leg.anchor[0]) - 6e4 * (vel[0] - env.ship.vx);
+    let fz = -6e5 * (dz - leg.anchor[1]) - 6e4 * (vel[2] - env.ship.vz);
+    const ff = Math.sqrt(fx * fx + fz * fz);
+    if (ff > limit) {
+      fx *= limit / ff;
+      fz *= limit / ff;
+      leg.anchor = [dx, dz];
+    }
+    return [fx, fz];
   }
 
   tilt() {
@@ -344,7 +376,7 @@ export class Vehicle {
     const R = p.diameter / 2;
     const low = this.point([0, 0, 0])[1];
     const top = this.point([0, p.length, 0])[1];
-    if (Math.min(low, top) > p.deckHeight + 6) return;
+    if (Math.min(low, top) > env.site.height + 6) return;
     for (const y of [0, p.length * 0.5, p.length]) {
       for (let k = 0; k < 4; k++) {
         const a = (k * Math.PI) / 2;

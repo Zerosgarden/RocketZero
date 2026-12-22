@@ -1,13 +1,17 @@
-// Runs flights on several cores. Jobs are plain objects: { seed, wind, sea, faults: [[time, name, options]], tune }
+// Runs flights on several cores. Jobs are plain objects: { seed, wind, sea, site, faults: [[time, name, options]], tune }
 import { Worker, isMainThread, parentPort } from 'node:worker_threads';
 import os from 'node:os';
 import { TUNE } from '../src/flight/autopilot.js';
+import { PLAN } from '../src/flight/planner.js';
 import { Simulation } from '../src/core/sim.js';
 import { sabotage } from '../src/core/faults.js';
 
-export function fly({ seed, wind = 5, sea = 0.3, faults = [], tune = null, limit = 60 }) {
-  if (tune) Object.assign(TUNE, tune);
-  const sim = new Simulation({ seed, wind, sea });
+export function fly({ seed, wind = 5, sea = 0.3, site = 'ship', faults = [], tune = null, limit = 60 }) {
+  if (tune) {
+    Object.assign(TUNE, tune.TUNE);
+    Object.assign(PLAN, tune.PLAN);
+  }
+  const sim = new Simulation({ seed, wind, sea, site });
   const todo = [...faults].sort((a, b) => a[0] - b[0]);
   const o = sim.run(limit, (s) => {
     while (todo.length && s.t >= todo[0][0]) {

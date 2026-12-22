@@ -5,31 +5,25 @@ import {
 } from '../core/math.js';
 import { massProperties, atmosphere, gravity, dragCoefficient } from '../core/params.js';
 import { Navigator } from './navigator.js';
+import { SidePlanner, finSoft } from './planner.js';
 
 const FIN_AZIMUTH = [0, 90, 180, 270].map((d) => d * DEG);
-const CENTRE = [0];
-const PAIR = [1, 2];
 
 export const TUNE = {
   controlRate: 50, // Hz
   touchdownSpeed: 1.0, // m/s, downwards
   // Plan the burn at this share of the thrust range. The rest is reserve in both directions.
-  planShare: 0.62,
-  planSharePair: 0.4,
-  endShare: 0.116, // gentle at the end: the slower, the softer
-  kAngle: 1.23,
-  kRate: 3.75,
-  maxRate: 9 * DEG,
-  maxLoad: 283000, // Pa deg
-  maxTilt: 19.4, // deg, during the burn
-  endTilt: 4.75,
-  tiltPerSecond: 4.74,
-  arriveEarly: 1.43, // s before touchdown
-  crossing: 0.985, // share of plan thrust at which the airflow counts as stronger
-  upwind: 2.79, // s of wind drift to hold in reserve
-  fastPos: 0.15, fastVel: 0.481, // steering with the airflow
-  slowPos: 0.188, slowVel: 0.402, // steering with the engine
-  useOf: 0.715, // share of the available side force to plan with
+  planShare: [0.62, 0.4, 0.81], // with one, two, three engines
+  endShare: 0.127, // gentle at the end: the slower, the softer
+  stormSink: 1.38, // m/s
+  stormEnd: 0.378,
+  kAngle: 1.04,
+  kRate: 3.7,
+  maxRate: 20 * DEG,
+  trouble: 2.02, // expected misery at touchdown (m/s) that calls for more engines
+  handover: 19.1, // m/s, from three engines to one
+  spare: 1.5, // m of height to keep in hand for the handover
+  finishShare: 0.678, // of full thrust, when the last engine takes over
 };
 
 // An actuator is written off if its (noisy) position hardly changes for 0.3 s although it was
@@ -51,19 +45,26 @@ const lag = (dt, tau) => 1 - Math.exp(-dt / tau);
 
 export class Autopilot {
   // cfg: the rocket as designed. init: state handed over from earlier in the flight.
-  constructor(cfg, init, target = [0, 0]) {
+  // site: { target: [x, z] of the landing spot, height, zone: free room around it }.
+  constructor(cfg, init, site) {
     this.cfg = cfg;
-    this.nav = new Navigator(cfg, init);
-    this.target = target; // GPS position the ship promised to hold
+    this.site = site;
+    this.nav = new Navigator(cfg, init, site);
+    this.target = site.target;
     this.phase = 'coast'; // coast | burn | down
-    this.set = CENTRE; // engines in use
-    this.closing = null; // engines to shut down once the new set is running
+    this.set = [0]; // engines in use: the centre one, unless there is a reason for more
+    this.fall = 60; // s until the engines light
+    this.closing = null; // engine to shut down once the new ones are running
+    this.sink = TUNE.touchdownSpeed;
+    this.endShare = TUNE.endShare;
+    this.storm = false; // brake hard with three engines first, then land on one
     this.burnStart = -1;
     this.count = 0;
     this.prop = cfg.propellant;
     this.wPrev = null;
     this.wDot = [0, 0, 0];
-    this.wind = [0, 0, 0]; // estimated from how the airflow pushes the rocket around
+    this.wind10 = [0, 0]; // wind 10 m up, estimated from how the airflow pushes the rocket around
+    this.wind = [0, 0, 0]; // the same at the rocket's height
     this.dForce = [0, 0, 0]; // acceleration that is still unexplained, world frame
     this.dMoment = [0, 0, 0]; // unexplained torque, body frame
     this.health = [1, 1, 1]; // measured / expected chamber pressure
@@ -75,8 +76,10 @@ export class Autopilot {
       fins: [0, 1, 2, 3].map(() => new JamDetector()),
       gimbal: [0, 1, 2].map(() => [new JamDetector(), new JamDetector()]),
     };
+    this.planner = new SidePlanner(cfg, site, TUNE);
     this.weakFor = 0;
     this.rescue = false;
+    this.worry = 0; // s during which the plan has not worked out with one engine
     this.standing = 0;
     this.tgo = 30;
     this.legs = false;
@@ -87,6 +90,7 @@ export class Autopilot {
       fins: [0, 0, 0, 0],
       rcs: [0, 0, 0],
       legs: false,
+      anchor: false, // arms the ground anchors in the feet
     };
     this.view = {};
   }
@@ -134,7 +138,7 @@ export class Autopilot {
     const off = sub(e, scale(b, dot(e, b)));
     const alpha = norm(off);
     // Side force grows with the angle to the airflow (kl) and with its square (kc).
-    const kl = q * (c.area * c.liftSlopeBase + 2 * c.finArea * c.finLiftSlope);
+    const kl = q * (c.area * c.liftSlopeBase * Math.abs(dot(e, b)) + 2 * c.finArea * c.finLiftSlope * finSoft(alpha));
     const kc = q * c.crossflowCd * c.length * c.diameter;
     return { speed, q, e, drag, kl, kc, slope: kl + kc * alpha, off, air };
   }
@@ -160,16 +164,18 @@ export class Autopilot {
     // Sideways leftovers are most likely wind: how much more wind would explain them?
     const perWind = (a.kl + 2 * a.kc * norm(a.off) + a.drag) / Math.max(a.speed, 5) / this.mp.m;
     if (a.q > 150) {
-      const kw = lag(s.dt, 0.9);
-      for (const i of [0, 2]) {
-        const step = clamp(this.dForce[i] / Math.max(perWind, 0.02), -25, 25);
-        this.wind[i] = clamp(this.wind[i] + kw * step, -45, 45);
+      const kw = lag(s.dt, st.r[1] - this.site.height > 150 ? 0.9 : 3); // near the ground it is mostly gusts
+      const f10 = Math.pow(clamp(st.r[1] - this.site.height, 2, 600) / 10, 0.11); // wind grows with height
+      for (const i of [0, 1]) {
+        const step = clamp(this.dForce[i * 2] / Math.max(perWind, 0.02), -40, 40);
+        this.wind10[i] = clamp(this.wind10[i] + (kw * step) / f10, -100, 100);
+        this.wind[i * 2] = this.wind10[i] * f10;
       }
     }
 
     // The same for torque
     const B = this.effectors(s, a);
-    const M = [0, 0, 0];
+    const M = this.offsetTorque();
     for (const e of B) for (let i = 0; i < 3; i++) M[i] += e.m[i] * e.now;
     const I = [this.mp.it, this.mp.ir, this.mp.it];
     const km = lag(s.dt, 0.2);
@@ -193,6 +199,11 @@ export class Autopilot {
       F[2] += Math.cos(az) * k * s.fins[i];
     });
     return qRotate(this.st.q, F);
+  }
+
+  // Torque from engines that push off centre, for example with only one of the outer pair left.
+  offsetTorque() {
+    return [0, 0, this.thrust.reduce((a, T, i) => a + T * this.cfg.engineX[i], 0)];
   }
 
   // Every healthy surface that can turn the rocket, with its torque per radian.
@@ -220,7 +231,7 @@ export class Autopilot {
   }
 
   // "If I lit the engines right now, where would I come to a stop?"
-  predictStop(share, set) {
+  predictStop(share, set, burning = false) {
     const c = this.cfg;
     const { st, mp } = this;
     let y = st.r[1] - mp.cg - c.legDrop;
@@ -234,11 +245,22 @@ export class Autopilot {
     const dt = 0.1;
     let t = 0;
     const y0 = y;
+    const path = [];
     const bias = this.phase === 'coast' ? clamp(this.dForce[1], -3, 3) : 0;
-    while (v < -TUNE.touchdownSpeed && t < 40) {
+    while (v < -this.sink && t < 40) {
       const rho = 1.225 * Math.exp(-Math.max(0, y) / 9000);
       const pa = 101325 * Math.exp(-Math.max(0, y) / 8400);
-      const up = t < c.ignitionDelay ? 0 : 1 - Math.exp(-(t - c.ignitionDelay) / c.thrustLag);
+      const up = burning ? 1 : t < c.ignitionDelay ? 0 : 1 - Math.exp(-(t - c.ignitionDelay) / c.thrustLag);
+      if (this.storm && v > -TUNE.handover) {
+        const last = this.finish(-v, m, pa);
+        for (let i = 0; i < 8; i++) {
+          const x = (i + 0.5) / 8;
+          path.push({ dt: last.time / 8, y: y - last.height * (1 - (1 - x) ** 2), v: -v * (1 - x), T: m * (last.brake + 9.8), m });
+        }
+        y -= last.height;
+        t += last.time;
+        break;
+      }
       const chamber = (c.chamberMin + share * (1 - c.chamberMin)) * up;
       const T = n * this.thrustOf(chamber, pa);
       const q = 0.5 * rho * v * v;
@@ -246,12 +268,22 @@ export class Autopilot {
       const shield = 1 - c.plumeShield * Math.min(1, ct / 2);
       const D = q * (c.area * cd0 * shield + 4 * c.finArea * c.finDrag);
       const a = (T * cos + D) / m - gravity(y) + bias * (v / st.v[1]) ** 2;
+      path.push({ dt, y, v: -v, T, m });
       v += a * dt;
       y += v * dt;
       m -= n * c.mdotMax * chamber * dt;
       t += dt;
     }
-    return { height: y - goal, time: t, distance: y0 - y };
+    return { height: y - goal, time: t, distance: y0 - y, path };
+  }
+
+  // Last part on one engine, from speed v: strong at first, gentle at the end.
+  finish(v, m, pressure) {
+    const c = this.cfg;
+    const a0 = (TUNE.finishShare * this.thrustOf(1, pressure) * this.health[0]) / m - 9.8;
+    const a1 = this.thrustOf(c.chamberMin + this.endShare * (1 - c.chamberMin), pressure) / m - 9.8;
+    const time = Math.max(0, 2 * (v - this.sink)) / Math.max(4, a0 + a1);
+    return { time, height: v * time - ((2 * a0 + a1) * time * time) / 6, brake: Math.max(4, a0 + a1) / 2 };
   }
 
   start(t, set) {
@@ -277,12 +309,12 @@ export class Autopilot {
       const settled = e.on && age > c.ignitionDelay;
       const want = settled ? clamp(e.throttle, c.chamberMin, 1) : 0;
       this.expected[i] += (want - this.expected[i]) * lag(dt, c.thrustLag);
-      if (e.on && age > c.ignitionDelay + 0.7) {
+      if (e.on && age > c.ignitionDelay + 0.4) {
         if (s.chamber[i] < 0.12) {
           if (!this.dead[i]) {
             this.dead[i] = true;
             this.stop([i]);
-            this.say(t, `dead${i}`, i === 0 ? 'Centre engine is gone.' : 'Outer engine is gone.');
+            this.say(t, `dead${i}`, 'Engine lost.');
           }
         } else if (this.expected[i] > 0.3) {
           this.health[i] += (clamp(s.chamber[i] / this.expected[i], 0.2, 1.1) - this.health[i]) * lag(dt, 0.25);
@@ -302,6 +334,7 @@ export class Autopilot {
         this.say(t, `fin${i}`, 'A grid fin is jammed. Steering with the rest.');
       }
     }
+    if (t - this.nav.lastRadar > 1.5 && this.st.r[1] - this.site.height < 220 && this.bNow[1] > 0.9) this.say(t, 'radar', 'No radar. Guessing the height from GPS.');
     if (t - this.nav.lastGps > 0.6 && t > 1) this.say(t, 'gps', 'No GPS. Flying on gyros and radar.');
   }
 
@@ -330,129 +363,110 @@ export class Autopilot {
       return;
     }
 
-    // Lost the engines we were using? Fall back to the outer pair.
-    const pairReady = PAIR.every((i) => !this.dead[i]) && this.startedAt[1] < 0;
-    if (this.set === CENTRE && this.dead[0] && pairReady) {
-      this.set = PAIR;
-      this.phase = 'coast';
-    }
-
-    const n = this.set.length;
-    const share0 = n === 1 ? TUNE.planShare : TUNE.planSharePair;
+    this.pickEngines(t);
+    const n = Math.max(1, this.set.length);
+    const share0 = TUNE.planShare[n - 1];
     const span = (share) => n * this.thrustOf(c.chamberMin + share * (1 - c.chamberMin), pa);
     const eff = this.set.reduce((a, i) => a + this.health[i], 0) / n;
     const live = this.set.some((i) => !this.dead[i]);
     const tMax = live ? span(1) * eff : 0;
     const tMin = live ? span(0) * eff : 0;
 
+    let ahead = null; // how the rest of the flight will go, for planning sideways
     if (this.phase === 'coast') {
       const p = this.predictStop(share0, this.set);
-      this.tgo = clamp((h - p.distance) / Math.max(20, -st.v[1]), 0, 60) + p.time;
+      const fall = Math.max(0, h - p.distance) / Math.max(20, -st.v[1]);
+      this.fall = fall;
+      this.tgo = clamp(fall, 0, 60) + p.time;
+      if (this.count % 24 === 0) ahead = this.fallPath(fall, h).concat(p.path);
       this.say(t, 'coast', 'Falling. Steering with the grid fins.');
       if (p.height < 2 && live) {
         this.phase = 'burn';
         this.burnStart = t;
         this.start(t, this.set);
-        this.say(t, `burn${n}`, n === 1 ? 'Landing burn. One engine.' : 'Lighting the two outer engines.');
+        this.say(t, `burn${n}`, ['Landing burn. One engine.', 'Landing burn. Two engines.', 'Landing burn. Three engines.'][n - 1]);
       }
     }
 
     // ---- Vertical: reach touchdown speed exactly at the deck ----
-    const goal = -TUNE.touchdownSpeed;
+    const goal = -this.sink;
     let aUp = 0;
     let need = 0;
     if (this.phase === 'burn') {
       // Thrust answers late, so plan from where the rocket will be when it does.
-      const ahead = c.thrustLag + 0.03;
+      const delay = c.thrustLag + 0.03;
       const aNow = (this.thrust.reduce((x, y) => x + y, 0) * this.bNow[1] + this.aeroNow.drag) / mp.m - g + this.dForce[1];
       const running = this.thrust.some((x) => x > 1e5);
-      const vP = running ? Math.min(-0.2, vUp + aNow * ahead) : vUp;
-      const hh = Math.max(0.05, running ? h + 0.5 * (vUp + vP) * ahead : h);
-      const aEnd = Math.max(2, span(TUNE.endShare) / mp.m - g);
-      const k = (Math.max(0, -vP) + 2 * TUNE.touchdownSpeed) / 3;
+      const vP = running ? Math.min(-0.2, vUp + aNow * delay) : vUp;
+      const hh = Math.max(0.05, running ? h + 0.5 * (vUp + vP) * delay : h);
+      const aEnd = Math.max(2, span(this.endShare) / mp.m - g);
+      const k = (Math.max(0, -vP) + 2 * this.sink) / 3;
       const T = (-k + Math.sqrt(k * k + (2 * aEnd * hh) / 3)) / (aEnd / 3);
       this.tgo = clamp(T, 0.02, 60);
       aUp = (2 * (goal - vP)) / Math.max(this.tgo, 0.12) - aEnd;
+      if (this.storm) {
+        // First stage of two: reach the speed and height from which one engine can finish.
+        const vEnd = TUNE.handover;
+        const last = this.finish(vEnd, mp.m, pa);
+        aUp = Math.max(0, vP * vP - vEnd * vEnd) / (2 * Math.max(1, hh - last.height - 0.1 * vEnd));
+        this.tgo = Math.max(0, -vP - vEnd) / Math.max(5, aUp) + last.time;
+        // The outer engines fade within a tenth of a second, so look only that far ahead
+        const vH = vUp + aNow * 0.1;
+        const hH = h + 0.5 * (vUp + vH) * 0.1;
+        const now = this.finish(-vH, mp.m, pa);
+        if (!this.dead[0] && (now.height + TUNE.spare < hH || -vH < 0.5 * vEnd)) {
+          this.storm = false;
+          this.stop([1, 2]);
+          this.set = [0];
+          this.say(t, 'one', 'Slow enough. Down to one engine.');
+        }
+      }
       const steady = Math.max(0, vP * vP - goal * goal) / (2 * hh);
       need = mp.m * (steady + g - this.dForce[1] - this.aeroNow.drag * 0.6 / mp.m);
 
-      // One engine is not enough any more. Keep it at full thrust, and hand over to the outer
-      // pair at the moment from which the pair can stop exactly at the deck.
-      if (this.set === CENTRE && pairReady && t - this.burnStart > 1.6) {
+      if (this.count % 8 === 0) ahead = this.storm ? this.predictStop(share0, this.set, true).path : this.brakePath(h, vUp, aUp, aEnd);
+
+      // Not enough thrust any more. Keep going at full power, and light more engines at the
+      // moment from which they can stop exactly at the ground.
+      if (t - this.burnStart > 1.6) {
         this.weakFor = need > 0.96 * tMax ? this.weakFor + dt : 0;
         if (this.weakFor > 0.12) this.rescue = true;
-        if (this.rescue && this.predictStop(TUNE.planSharePair, PAIR).height < 2) {
-          this.start(t, PAIR);
-          this.closing = t;
-          this.set = PAIR;
-          this.say(t, 'rescue', 'One engine is not enough. Lighting the other two.');
+        const more = this.rescue ? this.backup() : null;
+        if (more && this.predictStop(TUNE.planShare[more.length - 1], more).height < 2) {
+          this.closing = this.set.find((i) => !more.includes(i)) ?? null;
+          this.start(t, more);
+          this.set = more;
+          this.rescue = false;
+          this.say(t, 'rescue', 'Not enough thrust. Lighting more engines.');
         }
       }
-      if (this.closing !== null && this.thrust[1] + this.thrust[2] > 0.5 * c.thrustSL) {
-        this.stop(CENTRE);
+      if (this.closing !== null && this.set.every((i) => this.thrust[i] > 0.25 * c.thrustSL)) {
+        this.stop([this.closing]);
         this.closing = null;
       }
     }
 
-    // ---- Sideways: arrive over the target, standing still and upright ----
-    // Be there a little early; the last seconds are for standing upright.
-    // Somewhere on the way down, leaning changes its effect: falling fast, the airflow pushes a
-    // leaning rocket one way; slower, its own thrust pushes it the other way. In between nothing
-    // works for a moment and the wind has its way. So: be in place before that, a little upwind.
-    const plan = span(share0) * eff;
-    const before = plan > 0 && this.aeroNow.kl > TUNE.crossing * plan;
-    const aim = [...this.target];
-    let early = TUNE.arriveEarly;
-    if (before) {
-      const vCross = this.aeroNow.speed * Math.sqrt(plan / this.aeroNow.kl);
-      early = vCross / Math.max(4, plan / mp.m - g);
-      aim[0] -= this.wind[0] * TUNE.upwind;
-      aim[1] -= this.wind[2] * TUNE.upwind;
+    // ---- Sideways ----
+    if (ahead) {
+      this.planner.storm = this.storm;
+      this.planner.load(ahead, this.wind10);
+      const lean = Math.acos(clamp(this.bNow[1], -1, 1));
+      const k = lean / Math.max(1e-6, Math.hypot(this.bNow[0], this.bNow[2]));
+      const turning = cross(qRotate(st.q, st.w), this.bNow);
+      this.planner.improve({
+        x: st.r[0], z: st.r[2], vx: st.v[0], vz: st.v[2], lx: this.bNow[0] * k, lz: this.bNow[2] * k, rx: turning[0], rz: turning[2],
+        bx: this.dForce[0], bz: this.dForce[2],
+      }, t, this.phase === 'burn' ? 2 : 1);
     }
-    // Speed profile: as fast as can still be stopped, both in distance and in time.
-    const left = Math.max(0, this.tgo - early);
-    const brake = clamp((TUNE.useOf * this.sideForce(before ? 0 : plan)) / mp.m, 0.6, 6);
-    const kPos = before ? TUNE.fastPos : TUNE.slowPos;
-    const kVel = before ? TUNE.fastVel : TUNE.slowVel;
-    const ox = aim[0] - st.r[0];
-    const oz = aim[1] - st.r[2];
-    const off = Math.hypot(ox, oz);
-    const vWant = Math.min(kPos * off, Math.sqrt(2 * brake * off), brake * left + 0.3);
-    const ux = off > 0.01 ? ox / off : 0;
-    const uz = off > 0.01 ? oz / off : 0;
-    const ax = kVel * (vWant * ux - st.v[0]);
-    const az = kVel * (vWant * uz - st.v[2]);
-
-    // ---- Turn the wanted acceleration into a lean angle ----
-    // Falling fast, the airflow pushes a leaning rocket the opposite way to its thrust.
     const a = this.aeroNow;
-    const thrust = this.phase === 'burn' ? clamp(mp.m * (aUp + g - this.dForce[1]), tMin, tMax) : 0;
-    const push = this.phase === 'burn' ? Math.max(thrust, this.thrust.reduce((x, y) => x + y, 0) * 0.5) : 0;
-    const want = [ax - this.dForce[0], az - this.dForce[2]];
-    const missing = want.map((x, i) => mp.m * x - (push + a.drag) * a.e[i * 2]);
-    const F = Math.hypot(missing[0], missing[1]);
-    // Bending load limit: angle to the airflow times air pressure, as on real launchers.
-    const alphaMax = clamp(TUNE.maxLoad / Math.max(a.q, 1), 0, 60) * DEG;
-    const net = push - a.kl;
-    let alpha;
-    if (net > 0) {
-      // Thrust wins: lean towards the target. Leaning further than `peak` would push it back again.
-      const peak = Math.min(net / (2 * a.kc + 1), alphaMax);
-      const root = net * net - 4 * a.kc * F;
-      alpha = root > 0 ? Math.min((2 * F) / (net + Math.sqrt(root)), 0.9 * peak) : 0.9 * peak;
-    } else {
-      // Airflow wins: lean away from the target. Fade out where the two effects cancel.
-      const fade = push > 0 ? clamp(-net / (0.3 * push), 0, 1) : 1;
-      const root = Math.sqrt(net * net + 4 * a.kc * F);
-      alpha = -Math.min((net + root) / (2 * a.kc + 1), alphaMax) * fade;
-    }
-    const lean = missing.map((x, i) => a.e[i * 2] + (alpha * x) / Math.max(F, 1));
-    const tiltMax = this.phase === 'burn' ? clamp(TUNE.endTilt + TUNE.tiltPerSecond * this.tgo, 0, TUNE.maxTilt) * DEG : 25 * DEG;
+    const es = Math.hypot(a.e[0], a.e[2]) + 1e-9;
+    const ea = Math.atan2(es, a.e[1]) / es;
+    const lean = [0, 0];
+    this.planner.limit(...this.planner.command(t), a.e[0] * ea, a.e[2] * ea, a.q, this.planner.tiltLimit(this.tgo, this.phase === 'burn', this.fall), lean);
     const ln = Math.hypot(lean[0], lean[1]);
-    if (ln > Math.sin(tiltMax)) {
-      lean[0] *= Math.sin(tiltMax) / ln;
-      lean[1] *= Math.sin(tiltMax) / ln;
-    }
+    const sn = ln > 1e-9 ? Math.sin(ln) / ln : 1;
+    lean[0] *= sn;
+    lean[1] *= sn;
     const dir = [lean[0], Math.sqrt(Math.max(0.1, 1 - lean[0] ** 2 - lean[1] ** 2)), lean[1]];
 
     // ---- Throttle ----
@@ -460,13 +474,23 @@ export class Autopilot {
       const along = Math.max(0.85, this.bNow[1]);
       const drag = (this.aeroNow.drag * this.aeroNow.e[1]) / mp.m;
       const force = (mp.m * (aUp + g - this.dForce[1] - drag)) / along;
-      const others = this.closing !== null ? this.thrust[0] : 0;
+      const others = this.closing !== null ? this.thrust[this.closing] : 0;
       const each = clamp((force - others) / n / Math.max(0.3, eff), 0, c.thrustSL * 1.1);
       const chamber = clamp((each + pa * c.nozzleArea) / c.thrustVac, c.chamberMin, 1);
       for (const i of this.set) this.cmd.engines[i].throttle = chamber;
-      if (this.rescue && !this.dead[0]) this.cmd.engines[0].throttle = 1;
+      if (this.storm && !this.dead[0]) {
+        // The centre engine already runs at the power it needs for the finish; the outer two do the rest.
+        const mid = Math.max(chamber, TUNE.finishShare);
+        const rest = (force - this.thrustOf(mid, pa) * this.health[0]) / 2;
+        const outer = clamp((rest + pa * c.nozzleArea) / c.thrustVac, c.chamberMin, 1);
+        this.cmd.engines[0].throttle = mid;
+        this.cmd.engines[1].throttle = outer;
+        this.cmd.engines[2].throttle = outer;
+      }
+      if (this.rescue) for (const i of this.set) this.cmd.engines[i].throttle = 1;
+      if (this.closing !== null) this.cmd.engines[this.closing].throttle = 1;
 
-      const slow = vUp > -TUNE.touchdownSpeed * 0.4;
+      const slow = vUp > -this.sink * 0.4;
       if (contacts >= 2 || (contacts >= 1 && vUp > -1.6) || (slow && h < 1.5) || vUp > 0.4) {
         this.phase = 'down';
         this.stop([0, 1, 2]);
@@ -479,19 +503,81 @@ export class Autopilot {
       this.say(t, 'legs', 'Legs out.');
     }
     this.cmd.legs = this.legs;
+    this.cmd.anchor = this.phase === 'down';
 
     this.steer(s, dt, unit(dir));
     this.publish(s, h, vUp, need / Math.max(1, tMax), dir);
   }
 
-  // Largest side force we could get right now by leaning, for a given engine thrust.
-  sideForce(thrust) {
-    const a = this.aeroNow;
-    const limit = Math.min((TUNE.maxLoad / Math.max(a.q, 1)) * DEG, TUNE.maxTilt * DEG);
-    const net = thrust - a.kl;
-    if (net <= 0) return -net * limit + a.kc * limit * limit;
-    const x = Math.min(limit, net / (2 * a.kc + 1));
-    return net * x - a.kc * x * x;
+  // ---- Which engines? ----
+  usable(i) {
+    return !this.dead[i] && (this.cmd.engines[i].on || this.startedAt[i] < 0);
+  }
+
+  // Engines to use when the current ones cannot do it (any more).
+  backup() {
+    const outer = [1, 2].filter((i) => this.usable(i));
+    if (this.set.length === 1 && this.set[0] === 0 && outer.length === 2) return outer;
+    const all = [0, 1, 2].filter((i) => this.usable(i));
+    return all.length > this.set.filter((i) => !this.dead[i]).length ? all : null;
+  }
+
+  pickEngines(t) {
+    const left = this.set.filter((i) => !this.dead[i]);
+    if (left.length < this.set.length) {
+      this.storm = false;
+      if (this.phase === 'burn' && left.length) {
+        // One of several failed: carry on with the rest, and bring in another one right away.
+        const spare = [0, 1, 2].find((i) => !left.includes(i) && this.usable(i));
+        this.set = left;
+        if (spare !== undefined) {
+          this.set = [...left, spare];
+          this.start(t, [spare]);
+        }
+      } else {
+        const outer = [1, 2].filter((i) => this.usable(i));
+        this.set = outer.length === 2 ? outer : [0, 1, 2].filter((i) => this.usable(i)).slice(0, 2);
+        this.phase = 'coast';
+      }
+      return;
+    }
+    // Still falling: one engine is gentler, three leave more control in strong wind.
+    if (this.phase === 'coast' && this.set.length === 1 && t > 2.5) {
+      this.worry = this.planner.trouble > TUNE.trouble ? this.worry + 1 / TUNE.controlRate : 0;
+      if (this.worry < 0.6) return;
+      if ([0, 1, 2].every((i) => this.usable(i))) {
+        this.set = [0, 1, 2];
+        this.storm = true;
+        // The slower the last metres, the further the wind carries it. So come down briskly.
+        this.sink = TUNE.stormSink;
+        this.endShare = TUNE.stormEnd;
+        this.say(t, 'storm', 'Strong wind. Braking late and hard with three engines.');
+      }
+    }
+  }
+
+  // ---- The rest of the flight, step by step ----
+  fallPath(time, h) {
+    if (!(time > 0)) return [];
+    const n = Math.max(1, Math.ceil(time / 0.8));
+    const v = Math.max(20, -this.st.v[1]);
+    return Array.from({ length: n }, (_, i) => ({ dt: time / n, y: this.nav.deck.y + h - v * time * ((i + 0.5) / n), v, T: 0, m: this.mp.m }));
+  }
+
+  brakePath(h, vUp, a0, a1) {
+    const T = Math.max(0.05, this.tgo);
+    const n = Math.max(4, Math.min(24, Math.ceil(T / 0.35)));
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      const x = ((i + 0.5) / n) * T;
+      const v = Math.max(1, -(vUp + a0 * x + ((a1 - a0) * x * x) / (2 * T)));
+      const y = this.nav.deck.y + Math.max(0, h + vUp * x + (a0 * x * x) / 2 + ((a1 - a0) * x ** 3) / (6 * T));
+      const a = a0 + ((a1 - a0) * x) / T;
+      const rho = 1.225 * Math.exp(-y / 9000);
+      const drag = 0.5 * rho * v * v * (this.cfg.area * 0.5 + 4 * this.cfg.finArea * this.cfg.finDrag);
+      out.push({ dt: T / n, y, v, T: Math.max(0, this.mp.m * (a + 9.8) - drag), m: this.mp.m });
+    }
+    return out;
   }
 
   // Attitude control: turn the nose towards `dir`, using whatever still works.
@@ -505,7 +591,8 @@ export class Autopilot {
     const rate = [clamp(TUNE.kAngle * err[0], -TUNE.maxRate, TUNE.maxRate), 0, clamp(TUNE.kAngle * err[2], -TUNE.maxRate, TUNE.maxRate)];
     const I = [mp.it, mp.ir, mp.it];
     const kr = [TUNE.kRate, 1.2, TUNE.kRate];
-    const want = [0, 1, 2].map((i) => I[i] * kr[i] * (rate[i] - st.w[i]) - this.dMoment[i]);
+    const off = this.offsetTorque();
+    const want = [0, 1, 2].map((i) => I[i] * kr[i] * (rate[i] - st.w[i]) - this.dMoment[i] - off[i]);
 
     const eff = this.effectors(s, this.aeroNow);
     const u = eff.map(() => 0);
@@ -558,23 +645,13 @@ export class Autopilot {
   }
 
   // The path it currently intends to fly, for drawing.
-  plan(points = 40) {
-    const { st, mp } = this;
-    if (!st || this.phase === 'down') return [];
-    const base = st.r[1] - mp.cg;
-    const T = Math.max(0.3, this.tgo);
-    const end = [this.target[0], this.nav.deck.y + this.cfg.legDrop, this.target[1]];
-    const out = [];
-    const r0 = [st.r[0], base, st.r[2]];
-    const vT = [0, -TUNE.touchdownSpeed, 0];
-    for (let i = 0; i <= points; i++) {
-      const u = i / points;
-      const h00 = 2 * u ** 3 - 3 * u ** 2 + 1;
-      const h10 = u ** 3 - 2 * u ** 2 + u;
-      const h01 = -2 * u ** 3 + 3 * u ** 2;
-      const h11 = u ** 3 - u ** 2;
-      out.push([0, 1, 2].map((k) => h00 * r0[k] + h10 * T * st.v[k] + h01 * end[k] + h11 * T * vT[k]));
-    }
-    return out;
+  plan() {
+    if (!this.st || this.phase === 'down' || !this.planner.p.n) return [];
+    const b = this.st.r[1] - this.mp.cg;
+    const out = [[this.st.r[0], b, this.st.r[2]]];
+    const s = this.planner;
+    const k = Math.acos(clamp(this.bNow[1], -1, 1)) / Math.max(1e-6, Math.hypot(this.bNow[0], this.bNow[2]));
+    s.play({ x: this.st.r[0], z: this.st.r[2], vx: this.st.v[0], vz: this.st.v[2], lx: this.bNow[0] * k, lz: this.bNow[2] * k, rx: 0, rz: 0, bx: 0, bz: 0 }, s.x, s.z, {}, out);
+    return out.map((p, i) => [p[0], i ? Math.min(p[1] + this.cfg.legDrop, out[Math.max(0, i - 1)][1]) : p[1], p[2]]);
   }
 }

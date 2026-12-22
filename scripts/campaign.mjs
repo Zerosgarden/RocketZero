@@ -1,5 +1,5 @@
 // Monte Carlo campaign: many flights, each with a different rocket, wind, start and sensors.
-// Usage: node scripts/campaign.mjs [flights per case] [first seed]
+// Usage: node scripts/campaign.mjs [flights per case] [first seed] [ship|coast|desert] [wind|all]
 import { Pool } from './pool.mjs';
 
 const pct = (xs, p) => {
@@ -7,11 +7,14 @@ const pct = (xs, p) => {
   return s.length ? s[Math.min(s.length - 1, Math.floor((p / 100) * s.length))] : NaN;
 };
 const D = 57.29578;
-const [n = 100, seed0 = 1000] = process.argv.slice(2).map(Number);
+const [n = 100, seed0 = 1000] = process.argv.slice(2, 4).map(Number);
+const [site = 'ship', only = 'all'] = process.argv.slice(4);
 const at = (t) => (i) => t[0] + ((i * 0.618034) % 1) * (t[1] - t[0]); // spread the moment evenly
 
 const CASES = [
-  ...[0, 5, 10, 15, 20, 25, 30].map((w) => ({ name: `wind ${w} m/s`, wind: w })),
+  ...[0, 10, 20, 30, 40, 50, 60, 70].map((w) => ({ name: `wind ${w} m/s`, wind: w })),
+  { name: 'wind 40, engine out', wind: 40, f: (i) => [[at([5, 24])(i), 'engineOut']] },
+  { name: 'two engines out', wind: 5, f: (i) => [[at([5, 20])(i), 'engineOut'], [at([5, 20])(i) + 1.5, 'engineOut']] },
   { name: 'rough sea', wind: 8, sea: 1 },
   { name: 'centre engine out, falling', wind: 5, f: (i) => [[at([1, 9])(i), 'engineOut']] },
   { name: 'centre engine out, burning', wind: 5, f: (i) => [[at([12, 24])(i), 'engineOut']] },
@@ -21,11 +24,12 @@ const CASES = [
   { name: 'GPS lost', wind: 5, f: (i) => [[at([1, 20])(i), 'gpsOut']] },
   { name: 'gust', wind: 8, f: (i) => [[at([5, 23])(i), 'gust']] },
   { name: 'fuel leak', wind: 5, f: (i) => [[at([1, 12])(i), 'leak']] },
+  { name: 'no radar', wind: 5, f: (i) => [[at([1, 20])(i), 'radarOut']] },
   { name: 'ship adrift', wind: 5, f: (i) => [[at([1, 20])(i), 'shipAdrift']] },
-];
+].filter((c) => (only === 'all' || c.name.startsWith(only)) && !(site !== 'ship' && /sea|ship/.test(c.name)));
 
 const jobs = CASES.flatMap((c) => Array.from({ length: n }, (_, i) => ({
-  seed: seed0 + i, wind: c.wind, sea: c.sea ?? 0.3, faults: c.f ? c.f(i) : [],
+  seed: seed0 + i, wind: c.wind, sea: c.sea ?? 0.3, site, faults: c.f ? c.f(i) : [],
 })));
 const pool = new Pool();
 const t0 = performance.now();

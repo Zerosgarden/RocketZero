@@ -1,6 +1,7 @@
 // Ties the real rocket, its sensors and the flight software together in fixed time steps.
 import { DEG, makeRng, qFromRotVec, qMul, norm, sub } from './math.js';
 import { NOMINAL } from './params.js';
+import { SITES } from './sites.js';
 import { Environment } from './environment.js';
 import { Vehicle } from './vehicle.js';
 import { Sensors, SENSOR_SPEC } from './sensors.js';
@@ -28,14 +29,14 @@ export function buildRocket(rng, spread = 1) {
 }
 
 export class Simulation {
-  constructor({ seed = 1, wind = 5, sea = 0.3, spread = 1, altitude = 4200, rate = PHYSICS_RATE, AutopilotClass = Autopilot } = {}) {
+  constructor({ seed = 1, wind = 5, sea = 0.3, site = 'ship', spread = 1, altitude = 4200, rate = PHYSICS_RATE, AutopilotClass = Autopilot } = {}) {
     this.seed = seed;
     const rng = makeRng(seed);
     this.rate = rate;
     this.dt = 1 / rate;
     this.t = 0;
     this.n = 0;
-    this.env = new Environment(NOMINAL, rng, { wind, sea, windDir: rng.range(0, Math.PI * 2) });
+    this.env = new Environment(NOMINAL, rng, { wind, sea, site, windDir: rng.range(0, Math.PI * 2) });
 
     const p = buildRocket(rng, spread);
     // Start: falling engines first after the re-entry burn, roughly on course.
@@ -48,7 +49,8 @@ export class Simulation {
     const q = qMul(qFromRotVec([lean[0] + 0.01 * rng.gauss(), 0, lean[2] + 0.01 * rng.gauss()]), qFromRotVec([0, rng.range(-0.3, 0.3), 0]));
     this.vehicle = new Vehicle(p, { r: [Math.cos(dir) * dist, altitude, Math.sin(dir) * dist], v, q });
     this.sensors = new Sensors(p, rng, this.vehicle);
-    this.autopilot = new AutopilotClass(NOMINAL, this.sensors.initialState(this.vehicle), [0, 0]);
+    // The landing site is known before the flight: its position, height and how much room there is.
+    this.autopilot = new AutopilotClass(NOMINAL, this.sensors.initialState(this.vehicle), { ...SITES[site], target: [0, 0] });
     this.cmd = structuredClone(this.autopilot.cmd);
     this.next = this.cmd;
     this.outcome = null; // { landed, ... }
@@ -116,5 +118,6 @@ function structuredCloneCmd(c) {
     fins: [...c.fins],
     rcs: [...c.rcs],
     legs: c.legs,
+    anchor: c.anchor,
   };
 }

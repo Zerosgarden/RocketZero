@@ -42,17 +42,19 @@ class AxisFilter {
 }
 
 export class Navigator {
-  constructor(cfg, init) {
+  constructor(cfg, init, site) {
     this.cfg = cfg;
+    this.site = site;
     this.q = [...init.q];
     this.w = [0, 0, 0];
     this.axes = [0, 1, 2].map((k) => new AxisFilter(init.r[k], init.v[k]));
     this.history = [];
     this.lastGps = 0;
+    this.lastRadar = 0;
     this.specific = [0, 0, 0]; // measured force per mass, body frame, smoothed
     this.wDot = [0, 0, 0];
     // Height of the deck above the sea, and how fast it moves
-    this.deck = { y: cfg.deckHeight, v: 0, seen: -1 };
+    this.deck = { y: site.height, v: 0, seen: -1 };
   }
 
   update(s) {
@@ -84,7 +86,10 @@ export class Navigator {
       }
       this.lastGps = s.t;
     }
-    if (s.radar !== null) this.radar(s.radar, s.t);
+    if (s.radar !== null) {
+      this.lastRadar = s.t;
+      this.radar(s.radar, s.t);
+    }
   }
 
   // Radar gives the height above whatever is below. Decide: is that the deck or the sea?
@@ -93,8 +98,8 @@ export class Navigator {
     const imuToBase = qRotate(this.q, [0, -this.cfg.imuHeight, 0]);
     const baseY = this.axes[1].x[0] + imuToBase[1];
     const surface = baseY + down[1] * range;
-    // The sea is 6.5 m below the deck. Anything too far from the known deck height is not the deck.
-    if (range < 300 && Math.abs(surface - this.cfg.deckHeight) < 2.6) {
+    // Next to the ship is the sea, 6.5 m lower. Anything too far from the known height is not the deck.
+    if (range < 300 && Math.abs(surface - this.site.height) < 2.6) {
       if (this.deck.seen < 0) {
         this.deck.y = surface;
         this.deck.v = 0;

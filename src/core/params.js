@@ -62,8 +62,13 @@ export const SOURCES = {
   legDeployTime: estimate(2.0, 's', 'Time to fold out and lock'),
   legStiffness: estimate(1.8e6, 'N/m', 'Per leg'),
   legDamping: estimate(3.5e5, 'N s/m', 'Per leg: the struts swallow a bounce instead of springing back'),
-  legCrushForce: estimate(3.0e5, 'N', 'Per leg: above this the crush core folds for good'),
+  legCrushForce: estimate(4.5e5, 'N', 'Per leg: above this the crush core folds for good. Chosen for storms, where the legs also carry the pull of the anchors'),
   legCrushStroke: estimate(0.6, 'm', 'Per leg: length of the crush core'),
+  anchorHold: estimate(200e3, 'N', 'Per foot: a small charge shoots an anchor on a cable into the ground at touchdown. US Navy tests of such anchors: 45 to 225 kN, depending on the ground (https://apps.dtic.mil/sti/pdfs/ADA026202.pdf)'),
+  anchorDelay: estimate(0.12, 's', 'From the first contact until the anchors hold'),
+  anchorReach: estimate(2, 'm', 'How far a foot may still be off the ground when its anchor is fired'),
+  winchSpeed: estimate(0.8, 'm/s', 'How fast the anchor cable is pulled in'),
+  winchForce: estimate(40e3, 'N', 'How hard the winch pulls. Its brake then holds far more, up to the strength of the anchor'),
 
   // Ship and landing
   deckWidth: estimate(52, 'm', 'Width of the landing deck (widely quoted as 170 ft)'),
@@ -131,6 +136,11 @@ export const NOMINAL = Object.freeze({
   legCrushForce: v('legCrushForce'),
   legCrushStroke: v('legCrushStroke'),
   legFriction: 0.6,
+  anchorHold: v('anchorHold'),
+  anchorDelay: v('anchorDelay'),
+  anchorReach: v('anchorReach'),
+  winchSpeed: v('winchSpeed'),
+  winchForce: v('winchForce'),
 
   imuHeight: 38,
 

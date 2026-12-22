@@ -1,11 +1,13 @@
 // Air, sea and landing ship. The flight software never sees anything in here directly.
 import { atmosphere, gravity } from './params.js';
 import { clamp } from './math.js';
+import { SITES } from './sites.js';
 
 const TAU = Math.PI * 2;
 
 export class Environment {
-  constructor(p, rng, { wind = 5, windDir = 0, sea = 0.3 } = {}) {
+  constructor(p, rng, { wind = 5, windDir = 0, sea = 0.3, site = 'ship' } = {}) {
+    this.site = SITES[site];
     this.p = p;
     this.rng = rng;
     this.t = 0;
@@ -19,7 +21,7 @@ export class Environment {
     this.phase = [rng.range(0, TAU), rng.range(0, TAU), rng.range(0, TAU), rng.range(0, TAU)];
 
     this.ship = { x: 0, z: 0, vx: 0, vz: 0, adrift: false, driftDir: rng.range(0, TAU) };
-    this.deck = { y: p.deckHeight, vy: 0, sx: 0, sz: 0, wx: 0, wz: 0 };
+    this.deck = { y: this.site.height, vy: 0, sx: 0, sz: 0, wx: 0, wz: 0 };
     this.updateDeck();
   }
 
@@ -53,11 +55,12 @@ export class Environment {
 
   // The deck heaves, rolls and pitches with the swell.
   updateDeck() {
+    if (this.site.land) return;
     const { t, phase, sea } = this;
     const w1 = TAU / 9.5;
     const w2 = TAU / 7.1;
     const heave = 1.6 * sea;
-    this.deck.y = this.p.deckHeight + heave * (0.7 * Math.sin(w1 * t + phase[0]) + 0.3 * Math.sin(w2 * t + phase[1]));
+    this.deck.y = this.site.height + heave * (0.7 * Math.sin(w1 * t + phase[0]) + 0.3 * Math.sin(w2 * t + phase[1]));
     this.deck.vy = heave * (0.7 * w1 * Math.cos(w1 * t + phase[0]) + 0.3 * w2 * Math.cos(w2 * t + phase[1]));
     this.deck.sx = 0.035 * sea * Math.sin((TAU / 11) * t + phase[2]);
     this.deck.sz = 0.055 * sea * Math.sin((TAU / 8.3) * t + phase[3]);
@@ -65,8 +68,9 @@ export class Environment {
     this.deck.wz = 0.055 * sea * (TAU / 8.3) * Math.cos((TAU / 8.3) * t + phase[3]);
   }
 
+  // Solid ground to stand on? On land that is everywhere.
   onDeck(x, z, margin = 0) {
-    return (
+    return this.site.land || (
       Math.abs(x - this.ship.x) < this.p.deckLength / 2 + margin &&
       Math.abs(z - this.ship.z) < this.p.deckWidth / 2 + margin
     );
