@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#070b14">
+<title>Hoverslam</title>
+<meta name="description" content="A rocket that lands itself with real physics. Try to stop it.">
+<link rel="stylesheet" href="src/app/style.css">
+<script type="importmap">
+{ "imports": { "three": "./vendor/three/three.module.js", "three/addons/": "./vendor/three/addons/" } }
+</script>
+</head>
+<body>
+<canvas id="view" aria-label="A rocket falling towards a ship at sea"></canvas>
+
+<svg id="pull" hidden aria-hidden="true"><line/><path/><text></text></svg>
+
+<div id="intro"><h1>It lands itself.<br>Stop it.</h1></div>
+
+<p id="say" role="status" aria-live="polite"></p>
+
+<dl id="tele">
+  <div class="big"><dt>Height</dt><dd><output id="t-height">0</output><span>m</span></dd></div>
+  <div class="big"><dt>Speed</dt><dd><output id="t-speed">0</output><span id="t-unit">km/h</span></dd></div>
+  <div class="bar"><dt>Thrust</dt><dd><i id="t-thrust"></i></dd></div>
+  <div class="bar"><dt>Fuel</dt><dd><i id="t-fuel"></i></dd></div>
+</dl>
+
+<nav id="cams" aria-label="Camera">
+  <button data-cam="auto" aria-pressed="true">Auto</button>
+  <button data-cam="chase" aria-pressed="false">Chase</button>
+  <button data-cam="ship" aria-pressed="false">Ship</button>
+  <button data-cam="onboard" aria-pressed="false">Onboard</button>
+</nav>
+
+<div id="tools" role="toolbar" aria-label="Sabotage">
+  <label id="wind"><span>Wind <output id="w-out">5</output> m/s</span><input id="w-in" type="range" min="0" max="40" step="1" value="5" aria-label="Wind in metres per second"></label>
+  <div id="acts"></div>
+</div>
+<p id="hint">Drag the rocket to shove it</p>
+
+<section id="end" hidden aria-live="polite">
+  <h2 id="e-title"></h2>
+  <p id="e-why"></p>
+  <button id="again">Again</button>
+  <p id="e-score"></p>
+</section>
+
+<noscript>Hoverslam needs JavaScript and WebGL.</noscript>
+<script type="module" src="src/app/main.js"></script>
+</body>
+</html>

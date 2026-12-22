@@ -59,6 +59,7 @@ export function createShip(p) {
   const steel = new THREE.MeshStandardMaterial({ color: 0x24282c, roughness: 0.75, metalness: 0.35 });
   const dark = new THREE.MeshStandardMaterial({ color: 0x101214, roughness: 0.85, metalness: 0.2 });
   const paint = new THREE.MeshStandardMaterial({ color: 0x8f959a, roughness: 0.6, metalness: 0.2 });
+  const box = new THREE.MeshStandardMaterial({ color: 0x2c3a46, roughness: 0.7, metalness: 0.2 });
   const add = (geo, mat, x, y, z) => {
     const m = new THREE.Mesh(geo, mat);
     m.position.set(x, y, z);
@@ -67,7 +68,7 @@ export function createShip(p) {
     return m;
   };
   // Local origin: middle of the deck surface
-  const top = new THREE.MeshStandardMaterial({ map: deckTexture(), roughness: 0.62, metalness: 0.35 });
+  const top = new THREE.MeshStandardMaterial({ map: deckTexture(), roughness: 0.92, metalness: 0.08 });
   add(new THREE.BoxGeometry(L, 1.0, W), [steel, steel, top, dark, steel, steel], 0, -0.5, 0);
   add(new THREE.BoxGeometry(L - 1.5, 10, W - 16), steel, 0, -6, 0);
   add(new THREE.BoxGeometry(L - 7, 9, W - 24), dark, 0, -9.5, 0);
@@ -80,7 +81,10 @@ export function createShip(p) {
   // Equipment behind blast walls, on both short ends
   for (const s of [-1, 1]) {
     add(new THREE.BoxGeometry(0.4, 3.6, W * 0.62), paint, s * (L / 2 - 8.6), 1.8, 0);
-    for (let k = -1; k <= 1; k++) add(new THREE.BoxGeometry(5.6, 2.6, 6.4), k === 0 ? dark : steel, s * (L / 2 - 4.6), 1.3, k * 9);
+    for (let k = -1; k <= 1; k++) {
+      add(new THREE.BoxGeometry(5.6, 2.6, 6.4), box, s * (L / 2 - 4.6), 1.3, k * 9);
+      for (let j = 0; j < 9; j++) add(new THREE.BoxGeometry(5.7, 2.3, 0.18), k === 0 ? steel : dark, s * (L / 2 - 4.6), 1.3, k * 9 - 2.8 + j * 0.7);
+    }
     const mast = add(new THREE.CylinderGeometry(0.13, 0.2, 9, 8), paint, s * (L / 2 - 2.2), 4.5, s * 15);
     mast.castShadow = false;
     const dish = add(new THREE.SphereGeometry(1.25, 20, 14), paint, s * (L / 2 - 4.4), 3.9, 9);

@@ -1,12 +1,12 @@
 // Exhaust, smoke, spray, sparks and the big bang.
 import * as THREE from 'three';
-import { softTexture } from './world.js';
+import { smokeTexture } from './world.js';
 
 const PLUME_VERT = /* glsl */ `
 uniform float uTime, uLen, uWide, uPower; varying float vV; varying vec3 vN; varying vec3 vE; varying float vA;
 void main(){
   float v = uv.y; float a = uv.x * 6.2831853; vV = v; vA = uv.x;
-  float r = uWide * (0.50 + 1.25 * pow(v, 0.55) + 0.55 * v);
+  float r = uWide * (0.50 + 1.25 * pow(max(v, 0.0), 0.55) + 0.55 * v);
   float wob = v * v * 0.55;
   vec2 sway = vec2(sin(uTime * 21.0 + v * 9.0) + 0.5 * sin(uTime * 37.0 + v * 17.0), cos(uTime * 18.0 + v * 8.0) + 0.5 * sin(uTime * 33.0 - v * 15.0)) * wob * 0.42;
   r *= 1.0 + 0.10 * v * sin(a * 3.0 + uTime * 26.0 + v * 14.0);
@@ -24,7 +24,7 @@ void main(){
   float face = abs(dot(normalize(vN), normalize(vE)));
   float body = pow(face, mix(1.7, 2.6, uCore));
   float rip = n(vec2(vA * 9.0, vV * uLen * 0.34 - uTime * 24.0)) * 0.6 + n(vec2(vA * 22.0, vV * uLen * 0.9 - uTime * 46.0)) * 0.4;
-  float fade = pow(1.0 - vV, mix(1.25, 1.9, uCore)) * smoothstep(0.0, 0.012, vV + 0.004);
+  float fade = pow(max(1.0 - vV, 0.0), mix(1.25, 1.9, uCore)) * smoothstep(0.0, 0.012, vV + 0.004);
   float tail = mix(1.0, smoothstep(0.12, 0.72, rip + (0.72 - vV)), smoothstep(0.08, 0.5, vV));
   vec3 outer = mix(vec3(2.1, 0.86, 0.24), vec3(1.15, 0.26, 0.05), smoothstep(0.0, 0.7, vV));
   vec3 core = mix(vec3(5.2, 3.9, 2.4), vec3(3.4, 1.55, 0.46), smoothstep(0.0, 0.5, vV));
@@ -62,7 +62,7 @@ class Particles {
     this.geo = geo;
     this.mat = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
-      uniforms: { uMap: { value: softTexture(128, 30, 21) }, uScale: { value: 800 } },
+      uniforms: { uMap: { value: smokeTexture(128, additive ? 5 : 21) }, uScale: { value: 800 } },
       vertexShader: `attribute vec4 aCol; attribute vec2 aSize; varying vec4 vC; varying float vR; uniform float uScale;
         void main(){ vC = aCol; vR = aSize.y; vec4 e = modelViewMatrix * vec4(position, 1.0); gl_PointSize = min(aSize.x * uScale / max(-e.z, 0.5), 900.0); gl_Position = projectionMatrix * e; }`,
       fragmentShader: `uniform sampler2D uMap; varying vec4 vC; varying float vR;
@@ -151,10 +151,11 @@ export class Fire {
       }
     });
     this.power = total;
-    this.flash *= Math.exp(-dt * 2.2);
-    const lit = Math.min(gap * 0.5, 9);
+    this.flash *= Math.exp(-dt * 2.8);
+    const lit = Math.min(gap * 0.4, 9);
+    const close = Math.min(1, 0.10 + gap / 26); // near the deck the light source is a small spot, not a long flame
     this.light.position.set(base[0], base[1] - lit, base[2]);
-    this.light.intensity = 26000 * total * (0.94 + 0.06 * r1()) + this.flash * 9e5;
+    this.light.intensity = 24000 * close * total * (0.94 + 0.06 * r1()) + this.flash * 1.5e5;
 
     // Exhaust hitting deck or water
     const reach = 46;
@@ -169,7 +170,7 @@ export class Fire {
           p: [base[0] + Math.cos(a) * 3, below + 0.6 + Math.random(), base[2] + Math.sin(a) * 3],
           v: [Math.cos(a) * sp, 1.5 + 5 * Math.random(), Math.sin(a) * sp], drag: 1.5, windy: 0.9, rise: 1.6, floor: below + 0.4,
           life: 2.2 + 2.4 * Math.random(), s0: 3, s1: 15 + 12 * Math.random(), a: wet ? 0.30 : 0.24,
-          c: warm ? [1.15, 0.62, 0.30] : wet ? [0.62, 0.60, 0.66] : [0.46, 0.43, 0.44], cool: wet ? [0.42, 0.43, 0.52] : [0.24, 0.24, 0.29],
+          c: warm ? [0.95, 0.44, 0.17] : wet ? [0.40, 0.33, 0.33] : [0.34, 0.26, 0.23], cool: wet ? [0.17, 0.175, 0.24] : [0.105, 0.105, 0.15],
         });
       }
     }
@@ -200,20 +201,20 @@ export class Fire {
     const floor = sea ? 0 : sim.env.surface(at[0], at[2]);
     const big = Math.min(1, 0.35 + v.prop / 2500);
     this.flash = big * (sea ? 0.5 : 1);
-    for (let i = 0; i < 90 * big; i++) {
+    for (let i = 0; i < 54 * big; i++) {
       const a = Math.random() * 6.283; const up = Math.random(); const sp = (10 + 34 * Math.random()) * big;
       this.glow.add({ p: [at[0] + r1() * 3, Math.max(floor + 1, at[1] - 4 + r1() * 4), at[2] + r1() * 3], v: [Math.cos(a) * sp * (1 - 0.4 * up), up * sp * 0.9, Math.sin(a) * sp * (1 - 0.4 * up)], drag: 2.1, windy: 0.5, rise: 5, floor: floor + 0.5,
-        life: 0.7 + 1.5 * Math.random(), s0: 4, s1: 14 + 16 * Math.random(), a: 0.62, c: [2.6, 1.25, 0.38], cool: [0.8, 0.16, 0.03] });
+        life: 0.45 + 1.15 * Math.random(), s0: 4, s1: 12 + 15 * Math.random(), a: 0.5, c: [1.5, 0.60, 0.15], cool: [0.42, 0.06, 0.01] });
     }
     for (let i = 0; i < 120 * big; i++) {
       const a = Math.random() * 6.283; const sp = 6 + 26 * Math.random();
       this.smoke.add({ p: [at[0] + r1() * 4, Math.max(floor + 1, at[1] + r1() * 6), at[2] + r1() * 4], v: [Math.cos(a) * sp, 4 + 16 * Math.random(), Math.sin(a) * sp], drag: 1.1, windy: 1, rise: 3.5, floor: floor + 0.5,
-        life: 3 + 5 * Math.random(), s0: 5, s1: 24 + 26 * Math.random(), a: sea ? 0.30 : 0.42, c: sea ? [0.70, 0.70, 0.76] : [0.50, 0.26, 0.14], cool: sea ? [0.46, 0.48, 0.57] : [0.07, 0.07, 0.085] });
+        life: 3 + 5 * Math.random(), s0: 5, s1: 24 + 26 * Math.random(), a: sea ? 0.34 : 0.62, c: sea ? [0.46, 0.38, 0.40] : [0.46, 0.17, 0.06], cool: sea ? [0.20, 0.21, 0.28] : [0.030, 0.030, 0.040] });
     }
     if (sea) {
       for (let i = 0; i < 150; i++) {
         const a = Math.random() * 6.283; const sp = 2 + 12 * Math.random();
-        this.smoke.add({ p: [at[0] + Math.cos(a) * 3, 0.5, at[2] + Math.sin(a) * 3], v: [Math.cos(a) * sp, 16 + 34 * Math.random(), Math.sin(a) * sp], drag: 0.35, windy: 0.3, fall: 14, life: 2 + 2 * Math.random(), s0: 1.5, s1: 9, a: 0.34, c: [0.74, 0.76, 0.84] });
+        this.smoke.add({ p: [at[0] + Math.cos(a) * 3, 0.5, at[2] + Math.sin(a) * 3], v: [Math.cos(a) * sp, 16 + 34 * Math.random(), Math.sin(a) * sp], drag: 0.35, windy: 0.3, fall: 14, life: 2 + 2 * Math.random(), s0: 1.5, s1: 9, a: 0.36, c: [0.44, 0.42, 0.50] });
       }
     }
     // The tube breaks into pieces that keep the speed it had

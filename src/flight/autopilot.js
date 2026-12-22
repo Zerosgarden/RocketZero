@@ -77,6 +77,7 @@ export class Autopilot {
     };
     this.weakFor = 0;
     this.rescue = false;
+    this.standing = 0;
     this.tgo = 30;
     this.legs = false;
     this.events = [];
@@ -320,7 +321,11 @@ export class Autopilot {
 
     if (this.phase === 'down') {
       this.stop([0, 1, 2]);
-      this.steer(s, dt, [0, 1, 0]);
+      this.standing = contacts >= 2 ? this.standing + dt : 0;
+      if (this.standing > 1) {
+        this.cmd.fins = [0, 0, 0, 0];
+        this.cmd.rcs = [0, 0, 0];
+      } else this.steer(s, dt, [0, 1, 0]);
       this.publish(s, h, vUp, 0, [0, 0, 0]);
       return;
     }
