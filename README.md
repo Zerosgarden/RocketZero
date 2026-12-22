@@ -1,4 +1,4 @@
-# Hoverslam
+# RocketZero
 
 A rocket falls towards a ship at 950 km/h and lands itself. You try to stop it.
 

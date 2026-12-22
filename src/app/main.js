@@ -101,7 +101,7 @@ addEventListener('resize', resize);
 resize();
 
 // ---- Flight ----
-const store = { get: () => { try { return JSON.parse(localStorage.getItem('hoverslam')) || {}; } catch { return {}; } }, set: (v) => { try { localStorage.setItem('hoverslam', JSON.stringify(v)); } catch { /* private mode */ } } };
+const store = { get: () => { try { return JSON.parse(localStorage.getItem('rocketzero') || localStorage.getItem('hoverslam')) || {}; } catch { return {}; } }, set: (v) => { try { localStorage.setItem('rocketzero', JSON.stringify(v)); } catch { /* private mode */ } } };
 const score = { rocket: 0, you: 0, place: 'ship', ...store.get() };
 if (!SITES[score.place]) score.place = 'ship';
 let sim;
@@ -326,5 +326,5 @@ function frame(now) {
 
 visit(SITES[query.get('place')] ? query.get('place') : score.place);
 restart(query.has('seed') ? Number(query.get('seed')) : undefined);
-globalThis.hoverslam = { get sim() { return sim; }, act: (n) => { const i = ACTS.findIndex((a) => a[0] === n); act(n, ACTS[i][2] ?? 1, buttons[i]); }, draw, director, pickCam, visit, restart, finish, renderer, get clock() { return clock; }, set clock(x) { clock = x; }, set over(x) { overAt = x; } };
+globalThis.rocketzero = { get sim() { return sim; }, act: (n) => { const i = ACTS.findIndex((a) => a[0] === n); act(n, ACTS[i][2] ?? 1, buttons[i]); }, draw, director, pickCam, visit, restart, finish, renderer, get clock() { return clock; }, set clock(x) { clock = x; }, set over(x) { overAt = x; } };
 if (!frozen) requestAnimationFrame((t) => { last = t; frame(t); });
