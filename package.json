@@ -1,0 +1,14 @@
+{
+  "name": "hoverslam",
+  "version": "0.1.0",
+  "description": "A rocket that lands itself. Try to stop it.",
+  "type": "module",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "start": "node scripts/serve.mjs",
+    "test": "node --test tests/",
+    "campaign": "node scripts/campaign.mjs",
+    "numbers": "node scripts/numbers.mjs"
+  }
+}
